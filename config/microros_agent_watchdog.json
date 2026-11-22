@@ -1,0 +1,23 @@
+{
+  "container": "microros-agent",
+  "brain_container": "fleet-brain",
+  "image": "microros/micro-ros-agent:jazzy",
+  "poll_interval_s": 15,
+  "log_lookback_s": 3600,
+  "storm_window_s": 15,
+  "storm_min_reestablishes": 8,
+  "storm_confirm_s": 45,
+  "stale_xrce_s": 120,
+  "stale_confirm_s": 60,
+  "ping_timeout_s": 1,
+  "restart_cooldown_s": 900,
+  "hub_check_interval_s": 21600,
+  "disable_file": "/data/swarm/run/microros-agent-watchdog.disable",
+  "log_file": "/data/swarm/logs/microros-agent-watchdog.log",
+  "clients": [
+    {"node": "/jazz/jazz_esp32", "ip": "192.168.3.40"},
+    {"node": "/jazz/jazz_feather", "ip": "192.168.3.73"},
+    {"node": "/lego_rover_esp32", "ip": "192.168.3.71"},
+    {"node": "/bot3/beeper", "ip": "192.168.3.241"}
+  ]
+}

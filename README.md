@@ -13,5 +13,7 @@ Rover's brain runs on the NUC `brain` (192.168.3.172) as the `rover-brain` conta
 | [ROADMAP.md](ROADMAP.md) | Unbuilt fleet: Beeper Baby, Jazz, shared dock, IR identity |
 | `rover_brain.py`, `explore_controller.py`, `rover_proximity.py`, `rover_wheel_odom.py` | Rover brain node |
 | `docker-compose.yml` | Brain stack (synced from the brain) |
+| [docs/MICROROS_AGENT_WATCHDOG.md](docs/MICROROS_AGENT_WATCHDOG.md) | NUC micro-ROS agent storm / stale-participant watchdog |
+
 
 **Firmware:** `../lego-rover-esp32`.
