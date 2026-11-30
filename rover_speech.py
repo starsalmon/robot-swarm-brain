@@ -32,6 +32,16 @@ WIN = E("SPEECH_VOTE_WIN", 6)
 SAME_S = E("SPEECH_SAME_S", 30.0)
 ANY_S = E("SPEECH_ANY_S", 6.0)
 OUT = E("SPEECH_DIR", "/tmp/rover_speech")
+# Whistle gate (2026-11-30): the AI cam Goertzel detector fired on Rover's own gearbox whine (1690 Hz, 400 ms, the bare
+# minimum) and Rover kept saying "Coming!" mid-explore. Gate it on the NUC: ignore while the motors are commanded and for
+# WHISTLE_QUIET_S after, ignore while Rover is talking (and just after), and require a longer, in-band, clean tone.
+WHISTLE_ON = E("WHISTLE_ENABLE", 1)
+WH_QUIET_S = E("WHISTLE_QUIET_S", 1.5)
+WH_MIN_MS = E("WHISTLE_MIN_MS", 600)
+WH_FMIN = E("WHISTLE_FMIN_HZ", 1000)
+WH_FMAX = E("WHISTLE_FMAX_HZ", 3500)
+WH_PEAK_TOL = E("WHISTLE_PEAK_TOL_HZ", 150)
+WH_OFF_FLAG = E("WHISTLE_OFF_FLAG", "/opt/fleet/config/whistle_off")   # exists = whistle ignored (e.g. play session)
 SKIP = {"person", "dining table", "bed", "couch", "chair", "tv", "refrigerator", "toilet", "bench", "oven", "sink"}
 NICE = {"cell phone": "phone", "sports ball": "ball", "hair drier": "hair dryer", "potted plant": "pot plant",
         "wine glass": "wine glass", "tennis racket": "tennis racquet", "mouse": "computer mouse"}
@@ -56,6 +66,7 @@ def main():
     import cv2, numpy as np, rclpy
     from rclpy.node import Node
     from rclpy.qos import qos_profile_sensor_data
+    from geometry_msgs.msg import Twist
     from sensor_msgs.msg import CompressedImage
     from std_msgs.msg import Bool, String
     from ultralytics import YOLO
@@ -84,6 +95,8 @@ def main():
             s.pseen = s.create_publisher(String, "/rover/speech/object", 10)
             s.pwh = s.create_publisher(Bool, "/rover/whistle", 10)
             s.create_timer(1.0 / FPS, s.detect)
+            s.t_motion = -1e9; s.speaking = False; s.t_spk = -1e9; s.wh_skip = 0
+            s.create_subscription(Twist, "/cmd_vel", s.on_cmd, 10)
             s.create_timer(0.2, s.poll_whistle)
             threading.Thread(target=s.speaker, daemon=True).start()
             s.get_logger().info(f"speech up: http://{HOST_IP}:{PORT}/ -> {CAM}/play")
@@ -103,6 +116,7 @@ def main():
                     subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", base + ".wav", "-af", SPEECH_AF, "-ac", "1", "-ar", "22050", "-b:a", "48k",
                                     base + ".mp3"], check=True, timeout=30)
                     url = f"http://{HOST_IP}:{PORT}/{os.path.basename(base)}.mp3?n={s.n}"
+                    s.speaking = True
                     cam_get("/play?url=" + urllib.parse.quote(url, safe=""))
                     m = String(); m.data = text; s.psaid.publish(m)
                     s.get_logger().info(f"said: {text}")
@@ -114,8 +128,9 @@ def main():
                         except Exception: break
                         time.sleep(0.25)
                     s.nfail = 0
+                    s.speaking = False; s.t_spk = time.monotonic()
                 except Exception as e:
-                    s.nfail += 1
+                    s.nfail += 1; s.speaking = False; s.t_spk = time.monotonic()
                     s.get_logger().warning(f"say failed ({s.nfail}): {e}")
 
         def detect(s):
@@ -169,6 +184,21 @@ def main():
             s.get_logger().info(f"find '{what}': " + ("added to vocabulary" if v else "detector off/unreachable, COCO only"))
             s.say(f"Looking for the {what}." if v else f"I can only look for everyday things right now.")
 
+        def on_cmd(s, m):
+            if abs(m.linear.x) > 1e-3 or abs(m.angular.z) > 1e-3: s.t_motion = time.monotonic()
+
+        def whistle_veto(s, j):
+            now = time.monotonic()
+            if not WHISTLE_ON: return "disabled (WHISTLE_ENABLE=0)"
+            if os.path.exists(WH_OFF_FLAG): return f"disabled ({WH_OFF_FLAG})"
+            if now - s.t_motion < WH_QUIET_S: return "motors commanded (gearbox noise)"
+            if s.speaking or now - s.t_spk < 1.0: return "Rover talking"
+            f = float(j.get("freq", 0) or 0); pk = float(j.get("peak_hz", f) or f); d = float(j.get("dur_ms", 0) or 0)
+            if d < WH_MIN_MS: return f"too short {d:.0f} ms < {WH_MIN_MS} ms"
+            if not WH_FMIN <= f <= WH_FMAX: return f"{f:.0f} Hz out of band"
+            if abs(pk - f) > WH_PEAK_TOL: return f"not a clean tone (tracked {f:.0f} Hz, peak {pk:.0f} Hz)"
+            return None
+
         def poll_whistle(s):
             try:
                 j = json.loads(cam_get("/whistle", 0.5))
@@ -176,9 +206,14 @@ def main():
                 return
             c = int(j.get("count", 0))
             if s.wcount is not None and c > s.wcount:
-                b = Bool(); b.data = True; s.pwh.publish(b)
-                s.get_logger().info(f"whistle {j.get('freq')} Hz {j.get('dur_ms')} ms")
-                s.say("Coming!")
+                why = s.whistle_veto(j)
+                if why:
+                    s.wh_skip += 1
+                    s.get_logger().info(f"whistle ignored ({why}): {j.get('freq')} Hz {j.get('dur_ms')} ms [{s.wh_skip} ignored]")
+                else:
+                    b = Bool(); b.data = True; s.pwh.publish(b)
+                    s.get_logger().info(f"whistle {j.get('freq')} Hz {j.get('dur_ms')} ms")
+                    s.say("Coming!")
             s.wcount = c
 
     rclpy.init(); n = S()
