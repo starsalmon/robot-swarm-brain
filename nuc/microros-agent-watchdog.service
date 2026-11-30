@@ -1,0 +1,18 @@
+[Unit]
+Description=micro-ROS agent health watchdog
+Documentation=file:///data/swarm/robot-swarm-brain/docs/MICROROS_AGENT_WATCHDOG.md
+After=docker.service
+Requires=docker.service
+# Do not bind to microros-agent.service; the agent is a docker container.
+
+[Service]
+Type=simple
+User=cain
+Group=cain
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 /data/swarm/lib/microros-agent-watchdog/microros_agent_watchdog.py --config /data/swarm/lib/microros-agent-watchdog/microros_agent_watchdog.json
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
