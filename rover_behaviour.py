@@ -24,6 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import person_follow as PF
 from orange_vote import OrangeVote
 from rover_explore import Explorer
+from rover_local_explore import LocalExplorer
 from cam_gate import CamGate
 from rover_guard_escape import unstick_explore
 from rover_tof_forward import has_trusted_forward_coverage
@@ -37,7 +38,7 @@ def main():
     from rclpy.node import Node
     from rclpy.qos import qos_profile_sensor_data
     from geometry_msgs.msg import Twist
-    from nav_msgs.msg import Odometry
+    from nav_msgs.msg import Odometry, OccupancyGrid
     from sensor_msgs.msg import CompressedImage, LaserScan, Range
     from std_msgs.msg import Bool, Float32, Float32MultiArray, String, UInt8, UInt16MultiArray, UInt32
 
@@ -56,7 +57,8 @@ def main():
     LIDAR_SELF_M = E("LIDAR_SELF_M", 0.12)             # returns closer than this to the lidar centre = Rover itself
     LIDAR_NOSE_X = E("LIDAR_NOSE_X", 0.12)             # lidar centre -> front bumper, m
     LIDAR_HALF_W = E("LIDAR_HALF_W", 0.13)             # corridor half-width that counts as "ahead"
-    LIDAR_GUARD_M = E("LIDAR_GUARD_M", 0.15)           # hard stop: lidar obstacle this close to the nose, in the corridor
+    LIDAR_GUARD_M = E("LIDAR_GUARD_M", 0.15)
+    LIDAR_FAR_M = E("LIDAR_FAR_M", 1.5)                 # lidar corridor this clear + ToF streaming "no target" = open floor           # hard stop: lidar obstacle this close to the nose, in the corridor
     LIDAR_BODY_MARGIN = E("LIDAR_BODY_MARGIN", 0.02)   # corridor starts this far behind the nose (x > nose - margin)
     LIDAR_BODY_INNER_W = E("LIDAR_BODY_INNER_W", 0.11) # beside-body band |y| >= this (and x < nose) is ignored
     # Wedge detection (2026-11-13): commanding drive/turn but wheel odom does not move = wheel against a leg / under a table.
@@ -88,6 +90,11 @@ def main():
     CORNER_X_M = E("CORNER_X_M", 0.15); CORNER_Y_M = E("CORNER_Y_M", 0.08); CORNER_STOP_M = E("CORNER_STOP_M", 0.06)
     if NO_REVERSE: WEDGE_MAX_TRIES = int(E("WEDGE_MAX_TRIES_NOREV", 3))
     LIDAR_OFF_FLAG = "/opt/fleet/maps/lidar/house_run/lidar_guard.off"   # touch to disable the lidar guard live
+    # 2026-11-30: EXPLORE_MODE local (default) = rover_local_explore.LocalExplorer (lidar + slam map frontiers, the
+    # look/decide/short-move loop from the 30 Nov play run); classic = rover_explore.Explorer (L8 + VL53 VFH).
+    # Live switch: /rover/explore/mode (String) or the file config/explore_mode (one word), else env EXPLORE_MODE.
+    EXPLORE_MODE = os.environ.get("EXPLORE_MODE", "local").strip().lower()
+    MODE_FILE = "/opt/fleet/config/explore_mode"
     SEEK_W = E("WHISTLE_SEEK_W", 0.14)                 # turn-on-the-spot speed while looking for the whistler                     # approach speed while far
     ARU = PF.cv2.aruco
     TDICT = ARU.getPredefinedDictionary(ARU.DICT_APRILTAG_36h11); TPAR = ARU.DetectorParameters_create()
@@ -145,7 +152,65 @@ def main():
             s.pst = s.create_publisher(String, "/rover/behaviour/status", 10)
             f.model.predict(PF.np.zeros((768, 1024, 3), PF.np.uint8), classes=[0, 49], half=True, verbose=False)
             s.create_timer(0.05, s.step); s.create_timer(0.02, s.detect)
-            s.get_logger().info("rover_behaviour up: ORANGE (any camera) > FOLLOW person > EXPLORE (smooth). Go button gates motion")
+            # ---- local explore inputs (slam map, map->odom tf, battery, vision text, mode switch) ----
+            from rclpy.qos import QoSProfile, DurabilityPolicy, ReliabilityPolicy
+            import tf2_ros
+            s.mode = None; s.mode_topic = None; s.t_mode_chk = -1e9
+            s.psay = s.create_publisher(String, "/rover/speech/say", 10)
+            s.tfbuf = tf2_ros.Buffer(); s.tfl = tf2_ros.TransformListener(s.tfbuf, s)
+            mq = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE)
+            s.create_subscription(OccupancyGrid, "/map", s.on_map, mq)
+            s.create_subscription(Float32, "/rover/battery/voltage", lambda m: s.local() and s.x.on_batt(float(m.data), time.monotonic()), qos_profile_sensor_data)
+            s.create_subscription(String, "/rover/vision/label", s.on_vision, 10)
+            s.create_subscription(String, "/rover/explore/mode", lambda m: setattr(s, "mode_topic", m.data.strip().lower()), 10)
+            s.create_timer(0.5, s.on_tf)
+            s.check_mode(time.monotonic())
+            s.get_logger().info(f"rover_behaviour up: ORANGE (any camera) > FOLLOW person > EXPLORE ({s.mode}). Go button gates motion")
+
+        # ---- explore mode (local / classic) ----
+        def local(s):
+            return s.mode == "local"
+
+        def check_mode(s, now):
+            if now - s.t_mode_chk < 1.0: return
+            s.t_mode_chk = now
+            want = s.mode_topic
+            if want is None and os.path.exists(MODE_FILE):
+                try: want = open(MODE_FILE).read().strip().lower() or None
+                except OSError: want = None
+            want = want or EXPLORE_MODE
+            if want not in ("local", "classic"): want = "local"
+            if want == s.mode: return
+            old = s.x
+            if want == "local":
+                s.x = LocalExplorer(say=s.say, log=lambda t: s.get_logger().info(t)); s.x.start()
+            else:
+                if isinstance(old, LocalExplorer): old.stop()
+                s.x = Explorer()
+            s.get_logger().info(f"explore mode {s.mode} -> {want}"); s.mode = want
+
+        def say(s, text):
+            m = String(); m.data = text; s.psay.publish(m)
+
+        def on_map(s, m):
+            if s.local():
+                i = m.info
+                s.x.on_map(m.data, i.width, i.height, i.resolution, i.origin.position.x, i.origin.position.y, time.monotonic(),
+                           stamp=(m.header.stamp.sec, m.header.stamp.nanosec))
+
+        def on_tf(s):
+            if not s.local(): return
+            try:
+                t = s.tfbuf.lookup_transform("map", "odom", rclpy.time.Time()).transform
+            except Exception:
+                return
+            q = t.rotation
+            s.x.on_map_tf(t.translation.x, t.translation.y, math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z)), time.monotonic())
+
+        def on_vision(s, m):
+            if not s.local(): return
+            try: s.x.on_vision(json.loads(m.data), time.monotonic())
+            except ValueError: pass
 
         # ---- sensors ----
         def on_cols(s, m):
@@ -197,6 +262,16 @@ def main():
             def usable(nm, _fwd):
                 return s.tof_trust.usable_in_explore(nm, True)
             fwd_trusted = has_trusted_forward_coverage(s.cols, s.t_cols, s.x.rays, now, 0.6, usable)
+            # 2026-11-30 floor test: facing a long open hallway (lidar 3.7-5.1 m clear) the L8 centre and front VL53 report
+            # "no target" (beyond their ~3 m range) while still streaming, and the guard read that as "no valid front
+            # range" and held Rover still in the most open direction for 16 s. A fresh "no target" frame is ambiguous on
+            # its own; with the lidar corridor confirming open floor past the ToF range it means "nothing close": allow.
+            tof_streaming = (len(s.cols) == 8 and now - s.f.t_safe < 0.6) or now - s.f.t_front < 0.6
+            lidar_far = (not s.lidar_off and s.lidar_ahead is not None and now - s.t_lidar < 0.5
+                         and s.lidar_ahead >= LIDAR_FAR_M)
+            no_target_far = tof_streaming and not l8_vals and not front_fresh and lidar_far
+            if no_target_far: fwd_trusted = True
+            if s.local(): s.x.fwd_ok = (bool(fwd_trusted and (l8_fresh or front_fresh or no_target_far)), now)
             hit = []
             if v > 0 and not fwd_trusted:
                 v = 0.0; hit.append("no trusted forward coverage")
@@ -204,7 +279,7 @@ def main():
             elif (v > 0 and not s.lidar_off and s.lidar_ahead is not None and now - s.t_lidar < 0.5
                   and s.lidar_ahead < LIDAR_GUARD_M):
                 v = 0.0; hit.append(f"lidar ahead {s.lidar_ahead:.2f} m")
-            elif v > 0 and not (l8_fresh or front_fresh): v = 0.0; hit.append("no valid front range (L8 centre + front ToF)")
+            elif v > 0 and not (l8_fresh or front_fresh or no_target_far): v = 0.0; hit.append("no valid front range (L8 centre + front ToF)")
             if w > 0 and (near("front_left") or near("left")): w = 0.0; hit.append("left side close")
             if w < 0 and (near("front_right") or near("right")): w = 0.0; hit.append("right side close")
             if v > 0 and abs(w) > 0.02 and not s.lidar_off:
@@ -266,6 +341,8 @@ def main():
                 s.corner[sg] = (float(dist[sel].min()) if sel.any() else 9.0, now)
             if not s.lidar_off:
                 s.x.on_lidar(max(0.0, ahead), max(0.0, diag), now)
+            if s.local():
+                s.x.on_scan_xy(x[ok], y[ok], now)
 
         def on_grid(s, m): s.f.l8 = PF.np.array(m.data, float).reshape(8, 8) / 1000.0; s.f.t_l8 = time.monotonic()
 
@@ -278,6 +355,8 @@ def main():
         def on_fodom(s, m):
             q = m.pose.pose.orientation
             s.fyaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z)); s.t_fyaw = time.monotonic()
+            if s.local():
+                s.x.on_fodom(m.pose.pose.position.x, m.pose.pose.position.y, s.fyaw, s.t_fyaw)
 
         def on_odom(s, m):
             p = m.pose.pose; x, y = p.position.x, p.position.y; q = p.orientation
@@ -351,6 +430,7 @@ def main():
             s.get_logger().info("Go tap -> " + ("START" if s.go else "STOP"))
             s.wd = None; s.wedge_esc = None
             if s.go: s.wedged = None; s.wedge_hist.clear()
+            if s.go and s.local(): s.x.reset(time.monotonic())
             if not s.go:
                 s.halt("Go tap")
 
@@ -494,6 +574,7 @@ def main():
             if st == s.state: return
             s.get_logger().info(f"{s.state} -> {st} ({why})"); s.trans.append((round(time.time(), 1), s.state, st, why))
             s.state = st; s.t_state = time.monotonic()
+            if st == "EXPLORE" and s.local(): s.x.reset(s.t_state)
             if st == "ORANGE":
                 s.arrived = False; s.celebrated = False; s.song = None; s.song_i = 0; s.ov = s.ow = 0.0
                 s.room_arrived = False; s.heading = None; s.flipped = False; s.prev_r = None
@@ -581,6 +662,7 @@ def main():
         # ---- 20 Hz decision ----
         def step(s):
             now = time.monotonic(); f = s.f
+            s.check_mode(now)
             if now - s.t_allow > 3.0 and s.allow:
                 s.halt("allow_drive stale"); s.allow = False
             cam_orange = now - s.orange_t < 0.5
@@ -635,13 +717,17 @@ def main():
                 if s.tgt_since is not None: w *= 0.4; why += " (person? confirming)"
                 if not cam_live: why += " (camera offline)"
             else:
-                v, w, why = s.x.step(now)
+                if s.local() and not (s.allow and s.go):
+                    s.x.reset(now); s.x._visit(now)                # idle: no actions, no stuck callouts while stopped
+                    v, w, why = 0.0, 0.0, "local: idle (Go off)"
+                else:
+                    v, w, why = s.x.step(now)
                 if s.tgt_since is not None:                       # person maybe: ease off while the tracker confirms
                     v *= 0.6; why += " (person? confirming)"
                 if now - f.t_img > 2.0: why += f" (camera offline {min(99, now - f.t_img):.0f}s)"
             v_req, w_req = v, w
             v, w, why = s.guard(now, v, w, why)                   # no mode bypasses the obstacle guard
-            if s.state == "EXPLORE" and s.allow and s.go:
+            if s.state == "EXPLORE" and s.allow and s.go and not s.local():
                 rear = s.f.rear if getattr(s.f, "rear", None) is not None and now - getattr(s.f, "t_rear", -1e9) < REAR_FRESH_S else None
                 v2, w2, tag = unstick_explore(
                     v, w, v_req, w_req, s.side, now, getattr(s, "g_ahead", 9.0),
@@ -654,7 +740,7 @@ def main():
                         v, _, why = s.guard(now, v, 0.0, why)
                     else:
                         v, w, why = s.guard(now, v, w, why)
-            if NO_REVERSE and v < 0 and s.state == "EXPLORE" and s.allow and s.go:
+            if NO_REVERSE and v < 0 and s.state == "EXPLORE" and s.allow and s.go and not s.local():
                 # 2026-11-13 17:30: nose ~0.19 m off a wall with a front corner ToF just inside GUARD_M made the turn
                 # guard veto both pivots, unstick asked for a reverse, NO_REVERSE held v=w=0 for 90 s and the
                 # supervisor called it stuck. If both body sides are clear (the tail has room) and nothing is
@@ -676,7 +762,7 @@ def main():
                     s.pivot_sgn = (sgn, now)
                     v, w = 0.0, sgn * s.x.PIVOT_W
                     why += f" | NO_REVERSE: pivot out {'left' if sgn > 0 else 'right'} (sides L {L:.2f} R {R:.2f}, nose {fmin:.2f})"
-            if s.state == "EXPLORE" and s.allow and s.go and not NO_REVERSE:
+            if s.state == "EXPLORE" and s.allow and s.go and not NO_REVERSE and not s.local():
                 # 2026-11-14 20:47 boxed-in backup: nose < BOXED_FRONT_M and not driving forward -> reverse ~0.24 m
                 # (lidar rear clearance checked), then pivot toward the more open side, then normal explore.
                 bk = getattr(s, "bk", None)
@@ -705,7 +791,7 @@ def main():
                         v, w = 0.0, sg * s.x.PIVOT_W; why += f" | BOXED: pivot {'left' if sg > 0 else 'right'}"
                     elif ph == "pivot":
                         s.bk = None; s.t_bk_end = now
-            if s.state == "EXPLORE" and s.allow and s.go:
+            if s.state == "EXPLORE" and s.allow and s.go and not s.local():
                 v, w, why = s.wedge(now, v, w, why)
             if s.state == "EXPLORE" and s.go and 0.005 < v < V_FLOOR:
                 # 2026-11-13 17:52: v 0.05-0.07 stalls the motors on the bedroom carpet (wheel odom 0 cm, SLAM pose
@@ -760,7 +846,8 @@ def main():
                         age=round(min(9.0, now - f.t_seen), 2), cam_age=round(min(99.0, now - f.t_img), 1), cam_live=cam_live, whistle=whistle, tags=[t["id"] for t in s.tag_vis],
                         yaw_deg=None if s.yaw is None else round(math.degrees(s.yaw)), path_m=round(s.path, 2),
                         map_goal=None if s.hint is None or now - s.t_hint > 1.5 else dict(bearing_deg=round(math.degrees(s.hint[0]), 1), look_m=round(s.hint[1], 2), path_m=round(s.hint[2], 2), state=int(round(s.hint[3]))),
-                        lidar_ahead=None if s.lidar_ahead is None or now - s.t_lidar > 0.5 else round(s.lidar_ahead, 2), lidar_guard_off=s.lidar_off))
+                        lidar_ahead=None if s.lidar_ahead is None or now - s.t_lidar > 0.5 else round(s.lidar_ahead, 2), lidar_guard_off=s.lidar_off,
+                        explore_mode=s.mode, explore=s.x.summary(now) if s.local() else None))
             s.pst.publish(st)
 
     rclpy.init(); n = B()
