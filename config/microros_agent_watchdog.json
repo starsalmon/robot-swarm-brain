@@ -18,6 +18,6 @@
     {"node": "/jazz/jazz_esp32", "ip": "192.168.3.40"},
     {"node": "/jazz/jazz_feather", "ip": "192.168.3.73"},
     {"node": "/lego_rover_esp32", "ip": "192.168.3.71"},
-    {"node": "/bot3/beeper", "ip": "192.168.3.241"}
+    {"node": "/bot3/beeper", "ip": "192.168.3.240"}
   ]
 }
