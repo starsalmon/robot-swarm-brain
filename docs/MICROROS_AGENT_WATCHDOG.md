@@ -73,10 +73,11 @@ does not need this map. Stale-node detection does. Known starting points:
 | `/jazz/jazz_esp32` | 192.168.3.40 |
 | `/jazz/jazz_feather` | 192.168.3.73 |
 | `/lego_rover_esp32` | 192.168.3.71 |
+| `/lego_rover_tof` | 192.168.3.241 (Rover Pro S3 lidar/ToF board, MAC 68:ee:8f:d8:f5:58) |
 | `/bot3/beeper` | 192.168.3.240 |
 
-Add `/bot1/mini_bot`, `/bot2/tracked_bot`, and `/lego_rover_tof` when their
-current IPs are confirmed.
+192.168.3.241 is Rover's Pro S3, not Beeper (commit f04b21c's message got this wrong; its .240 fix for Beeper is right).
+Add `/bot1/mini_bot` and `/bot2/tracked_bot` when their current IPs are confirmed.
 
 ## Service commands
 
