@@ -2,8 +2,8 @@
 import sys; sys.path.insert(0, "/data/swarm/work/rover-map-20261207")
 # d.py CMD...: "fwd V T [W]" "turn DEG" "go T BIAS" "look" "wait S" "mp" "face X Y" "to X Y" "topx PX PY" "facepx PX PY" "scan360"
 import json, socket, sys, time, math, os, struct, subprocess, re
-D = "/data/swarm/work/rover-map-20261207"  # odometer state dir; ST = D + "/odo.json"
-L = "/data/swarm/robot-swarm-brain/maps/lidar/house_live_20261207_live"
+D = "/data/swarm/work/rover-map-20261207"; ST = D + "/odo.json"
+L = "/data/swarm/robot-swarm-brain/maps/lidar/house_live_20261207b_live"
 st = json.load(open(ST)) if os.path.exists(ST) else {"m": 0.0, "last": None}
 def call(j):
     sk = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); sk.settimeout(30)
@@ -22,6 +22,7 @@ def rot_to(tgt):
         if abs(e) < 10: print(f"   rot ok err {e:.0f}"); return
         t = max(0.12, min(0.32, 0.08 + abs(e) / 170))
         r = call({"op": "fwd", "v": 0.0, "t": t, "w": math.copysign(0.5, e)})
+        if r.get("res") != "done" and "stale" in str(r.get("res")): print("   (stale, retry)"); time.sleep(0.8); continue
         if r.get("res") != "done": print("rot stopped", r.get("res")); return
         time.sleep(0.5)
     print(f"   rot gave up err {e:.0f}")
@@ -39,6 +40,7 @@ def run_to(tx, ty):
         if abs(e) > 15: rot_to(want); time.sleep(0.5); continue
         v = 0.15 if dist > 0.8 else 0.10
         r = call({"op": "fwd", "v": v, "t": min(3.0, dist / (v * 1.4) + 0.1), "w": 0.0}); show(f"to {dist:.1f}m e{e:.0f}", r)
+        if r.get("res") != "done" and "stale" in str(r.get("res")): print("   (stale, retry)"); time.sleep(0.8); continue
         if r.get("res") != "done": print("STOPPED:", r.get("res")); return False
         time.sleep(0.3)
     return False
