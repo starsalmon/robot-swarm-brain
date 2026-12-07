@@ -9,12 +9,15 @@ from std_msgs.msg import String
 rclpy.init(); n = Node("gb_wifimon"); S = {"d": {}, "imu": [], "last": None, "gap": 0.0}
 KEYS = ("bssid", "ch", "rssi", "miss", "scans", "wdisc", "roams", "lost")
 def ondiag(m):
-    S["d"] = {k: v for k, v in re.findall(r"(\w+)=(\S+)", m.data) if k in KEYS}
+    S["d"] = {k: v for k, v in re.findall(r"(\w+)=(\S+)", m.data) if k in KEYS}; S["diag_t"] = time.monotonic()
 def onimu(m):
     t = time.monotonic()
+    if t - S["diag_t"] > 5:   # micro-ROS publisher (re)created after us (agent restart / board reboot) can leave us unmatched: resubscribe
+        n.destroy_subscription(S["sub"]); S["sub"] = n.create_subscription(String, "/rover/drive_diag", ondiag, qos_profile_sensor_data)
+        S["diag_t"] = t; S["d"] = {}
     if S["last"] is not None: S["gap"] = max(S["gap"], t - S["last"])
     S["last"] = t; S["imu"].append(t)
-n.create_subscription(String, "/rover/drive_diag", ondiag, qos_profile_sensor_data)
+S["sub"] = n.create_subscription(String, "/rover/drive_diag", ondiag, qos_profile_sensor_data); S["diag_t"] = time.monotonic()
 n.create_subscription(Imu, "/rover/imu/stamped", onimu, qos_profile_sensor_data)
 f = open("/tmp/wifimon.jsonl", "a")
 def tick():
