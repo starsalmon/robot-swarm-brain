@@ -162,6 +162,7 @@ class Smooth(Node):
                 tv *= 1.0 - 0.3 * min(1.0, abs(d) / math.radians(60))
                 if want is not None and abs(want) > math.radians(100) and ahead < 0.6: tv = V_MIN
                 tw = max(-W_MAX, min(W_MAX, W_MAX * d / math.radians(40)))
+                if mode == "raw": tw = float(s.goal.get("w", 0.0))   # calibration: fixed arc, obstacle checks still on
                 if age > COAST_S: tv = min(tv, V_MIN); why = "coast"
                 s.d_prev = d
         # ease
