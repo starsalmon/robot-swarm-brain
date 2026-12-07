@@ -42,7 +42,7 @@ docker cp $R/tools/rover_live_map/mpose.py rover-lidar-slam:/tmp/mpose.py; docke
 docker cp $R/tools/rover_live_map/keepout.py rover-lidar-slam:/tmp/keepout.py; docker exec rover-lidar-slam rm -f /tmp/keepout.json
 [ -n "$KEEPOUT" ] && docker cp "$R/$KEEPOUT" rover-lidar-slam:/tmp/keepout.json && echo "keep-out zones: $KEEPOUT"
 docker exec -d rover-lidar-slam bash -lc "source /opt/ros/jazzy/setup.bash; python3 /tmp/mpose.py"
-docker cp $R/tools/rover_live_map/wifimon.py rover-lidar-slam:/tmp/wifimon.py; docker exec rover-lidar-slam bash -c "pkill -f wifimon.py; rm -f /tmp/wifimon.jsonl" ; docker exec -d rover-lidar-slam bash -lc "source /opt/ros/jazzy/setup.bash; python3 /tmp/wifimon.py"
+docker cp $R/tools/rover_live_map/wifimon.py rover-lidar-slam:/tmp/wifimon.py; docker exec rover-lidar-slam pkill -f "python3 /tmp/wifimon.py"; docker exec rover-lidar-slam rm -f /tmp/wifimon.jsonl; docker exec -d rover-lidar-slam bash -lc "source /opt/ros/jazzy/setup.bash; python3 /tmp/wifimon.py"
 pkill -f "ping -D -i 0.2 192.168.3.71" 2>/dev/null; nohup ping -D -i 0.2 192.168.3.71 > $S/ping_${NAME}.txt 2>&1 &
 docker rm -f rover-bag rover-guard >/dev/null 2>&1
 docker run -d --name rover-bag --network host -e ROS_DOMAIN_ID=0 -e FASTRTPS_DEFAULT_PROFILES_FILE=/opt/fleet/fastdds_udp.xml \
