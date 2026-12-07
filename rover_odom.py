@@ -47,6 +47,7 @@ MAN_RE = re.compile(r"ps4_man=(\d)")
 # direction and distance and the unsigned topic only keeps its baseline; otherwise the old unsigned+command logic runs.
 SIGNED_FRESH = float(os.environ.get("ROVER_ODOM_SIGNED_FRESH_S", "1.0"))
 USE_SIGNED = os.environ.get("ROVER_ODOM_USE_SIGNED", "1") == "1"
+WHEEL_YAW_GATE = float(os.environ.get("ROVER_ODOM_WHEEL_YAW_GATE_S", "0.15"))  # IMU older than this: wheel yaw rate -> 0
 YAW_COV = float(os.environ.get("ROVER_ODOM_IMU_YAW_COV", "0.004"))  # board-integrated yaw, fused as absolute yaw by the EKF
 
 
@@ -237,10 +238,15 @@ class RoverOdom(Node):
         imu_ok = self.imu_ok()
         if not imu_ok and not NOIMU_WHEEL_YAW:
             dth = 0.0   # no IMU: unsigned-tick pivot yaw is not trustworthy enough to integrate
+        imu_fresh = self.imu_t is not None and now - self.imu_t < WHEEL_YAW_GATE
+        wz_meas = (YAW_SCALE * (dr - dl) / self.track) / dt if imu_fresh else 0.0
         self.x += ds * math.cos(self.th + dth / 2); self.y += ds * math.sin(self.th + dth / 2); self.th = math.atan2(math.sin(self.th + dth), math.cos(self.th + dth))
         a = 0.4  # light smoothing: ticks arrive at 10 Hz
         self.vx = (1 - a) * self.vx + a * ds / dt
-        self.wz = (1 - a) * self.wz + a * dth / dt
+        # Skid-steer pivots over-read yaw rate; fused between IMU samples it made the EKF overshoot during IMU
+        # Wi-Fi gaps and snap back when the gyro yaw arrived (map g). Only send wheel yaw rate while the IMU is
+        # fresh; during a gap send 0 so the EKF holds heading until the board yaw catches up.
+        self.wz = (1 - a) * self.wz + a * wz_meas if imu_fresh else 0.0
         o = Odometry()
         o.header.stamp = self.get_clock().now().to_msg()
         o.header.frame_id, o.child_frame_id = "odom", "base_link"
@@ -252,7 +258,7 @@ class RoverOdom(Node):
             o.pose.covariance[k] = v
         o.twist.twist.linear.x, o.twist.twist.angular.z = self.vx, self.wz
         o.twist.covariance = [0.0] * 36
-        for k, v in ((0, 0.002), (7, 1e-4), (14, 1e3), (21, 1e3), (28, 1e3), (35, 0.02 if imu_ok or NOIMU_WHEEL_YAW else 1.0)):
+        for k, v in ((0, 0.002), (7, 1e-4), (14, 1e3), (21, 1e3), (28, 1e3), (35, (0.05 if imu_fresh else 0.02) if imu_ok or NOIMU_WHEEL_YAW else 1.0)):
             o.twist.covariance[k] = v
         self.pub.publish(o)
 
