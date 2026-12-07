@@ -69,6 +69,8 @@ class Smooth(Node):
         try:
             t = s.tfb.lookup_transform("map", "base_link", rclpy.time.Time())
             q = t.transform.rotation
+            st = t.header.stamp.sec + t.header.stamp.nanosec * 1e-9
+            s.pose_age = self_now = s.get_clock().now().nanoseconds * 1e-9 - st
             return t.transform.translation.x, t.transform.translation.y, math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
         except Exception:
             return None
@@ -124,9 +126,17 @@ class Smooth(Node):
         mode = s.goal.get("mode", "stop"); cruise = float(s.goal.get("v", CRUISE))
         age = now - s.t_scan; tv = 0.0; tw = 0.0; why = ""
         if mode == "stop": why = "goal stop"
-        elif now - s.bump_t < 1.5: why = "bump/stall"
+        elif now - s.bump_t < 0.6: why = "bump/stall"
+        elif now - s.bump_t < 2.2 and s.ray(0.0, s.pts(), -1) > STOP_M:   # recover: ease back ~0.1 m, then spin to open side
+            why = "backoff"; tv = -0.07
+            if now - s.bump_t > 2.0 and s.spin is None:
+                pts = s.pts()
+                left = max(s.ray(math.radians(a), pts) for a in (45, 60, 75, 90))
+                right = max(s.ray(math.radians(-a), pts) for a in (45, 60, 75, 90))
+                s.spin = 1.0 if left >= right else -1.0; s.spin_t = now
         elif age > STALE_S: why = f"lidar stale {age:.1f}s"
         elif mode == "wps" and not s.goal.get("wps"): why = "wps done"
+        elif mode in ("wps", "heading") and (p is None or getattr(s, "pose_age", 0.0) > 2.0): why = "stop: no map pose (slam?)"
         else:
             pts = s.pts(); want = s.want_rel(p)
             ahead = s.ray(0.0, pts); l8 = s.l8()
@@ -167,11 +177,12 @@ class Smooth(Node):
                 s.d_prev = d
         # ease
         if why.startswith("stop") or why in ("bump/stall",) or why.startswith("lidar stale"): s.v = 0.0
+        elif why == "backoff": s.v = tv
         elif tv > s.v: s.v = min(tv, s.v + ACC * dt)
         else: s.v = max(tv, s.v - DEC * dt)
         if s.spin is not None and why == "spin": s.w = tw
         else: s.w += max(-W_SLEW * dt, min(W_SLEW * dt, tw - s.w))
-        active = mode != "stop" and (s.v > 0.005 or abs(s.w) > 0.005)
+        active = mode != "stop" and (abs(s.v) > 0.005 or abs(s.w) > 0.005)
         m = Twist(); m.linear.x = s.v if active else 0.0; m.angular.z = s.w if active else 0.0
         if not active: s.w = 0.0
         s.pcmd.publish(m); b = Bool(); b.data = active; s.pses.publish(b); s.why = why; s.pose_last = p
