@@ -43,6 +43,10 @@ SPIN_ON_S = E("SPIN_ON_S", 0.35); SPIN_OFF_S = E("SPIN_OFF_S", 0.8)   # dead-end
 COAST_S = E("COAST_S", 0.35); STALE_S = E("STALE_S", 1.0)
 NOSE = 0.12; HALF_W = 0.17; SELF_M = 0.12
 WP_TOL = 0.35
+# Link loss mid-run (drive-board Wi-Fi out of range => IMU stream stops): after RETREAT_AFTER_S, back toward the
+# last spot where the link was good (breadcrumbs laid while IMU was healthy), up to RETREAT_M away, slowly, with the
+# lidar/keep-out obstacle checks still on, for at most RETREAT_MAX_S. Needs a fresh scan + SLAM pose (ProS3 link).
+RETREAT_AFTER_S = E("RETREAT_AFTER_S", 4.0); RETREAT_M = E("RETREAT_M", 1.5); RETREAT_MAX_S = E("RETREAT_MAX_S", 25.0)
 KEEPOUT_FILE = E("KEEPOUT_FILE", "")   # no-go zones in the map frame (virtual walls); "" = none
 
 
@@ -62,6 +66,7 @@ class Smooth(Node):
         s.create_subscription(Bool, "/rover/bump", lambda m: m.data and s.ev("bump"), 10)
         s.create_subscription(Bool, "/rover/stall", lambda m: m.data and s.ev("stall"), 10)
         s.imu_ok = True; s.imu_ok_t = time.monotonic()   # last time imu_ok went true
+        s.crumbs = []; s.paused_t = None; s.rt_tgt = None   # last-good-link breadcrumbs (see RETREAT_*)
         s.create_subscription(Bool, "/rover/odom/imu_ok", s.on_imu_ok, 10)
         s.t_imu = time.monotonic(); s.gz = 0.0
         s.create_subscription(Imu, "/rover/imu/stamped", s.on_imu, qos_profile_sensor_data)
@@ -138,6 +143,33 @@ class Smooth(Node):
         if mode == "heading": return wrap(math.radians(g["yaw"]) - p[2])
         return None
 
+    def retreat(s, now, p, age):
+        """IMU/link lost: wait RETREAT_AFTER_S, then ease back toward the last good-link breadcrumb (obstacle checks on)."""
+        lost = now - (s.paused_t or now)
+        if s.goal.get("mode", "stop") == "stop" or RETREAT_M <= 0 or lost < RETREAT_AFTER_S: return 0.0, 0.0, "stop: imu paused"
+        if p is None or getattr(s, "pose_age", 9.0) > 2.0 or age > STALE_S or not s.crumbs: return 0.0, 0.0, "stop: imu paused (no pose to retreat)"
+        if lost > RETREAT_AFTER_S + RETREAT_MAX_S: return 0.0, 0.0, "stop: imu paused (retreat done)"
+        if s.rt_tgt is None:   # newest crumb at least RETREAT_M away (else the oldest one we have)
+            s.rt_tgt = s.crumbs[0]
+            for c in reversed(s.crumbs):
+                if math.hypot(c[0] - p[0], c[1] - p[1]) >= RETREAT_M: s.rt_tgt = c; break
+            s.ev("link lost: retreating to %.1f,%.1f" % tuple(s.rt_tgt))
+        tx, ty = s.rt_tgt
+        if math.hypot(tx - p[0], ty - p[1]) < 0.25: return 0.0, 0.0, "stop: imu paused (at last good link)"
+        b = wrap(math.atan2(ty - p[1], tx - p[0]) - p[2]); pts = s.pts()
+        ko = s.ko.m is not None and not s.ko.hit(p[0], p[1])
+        if abs(wrap(b - math.pi)) < math.radians(70):   # target behind: reverse, steering the tail toward it
+            e = wrap(b - math.pi)
+            back = s.ray(0.0, pts, -1)
+            if ko: back = min(back, s.ko.ray(p[0], p[1], p[2] + math.pi, HALF_W, NOSE))
+            if back <= STOP_M: return 0.0, 0.0, "stop: retreat blocked behind"
+            return -0.07, max(-W_MAX, min(W_MAX, W_MAX * e / math.radians(40))), "retreat"
+        ahead = s.ray(b, pts)
+        if ko: ahead = min(ahead, s.ko.ray(p[0], p[1], p[2] + b, HALF_W, NOSE))
+        l8 = s.l8()
+        if ahead <= STOP_M or (l8 is not None and l8 < L8_STOP_M): return 0.0, 0.0, "stop: retreat blocked"
+        return V_MIN * max(0.0, math.cos(b)), max(-W_MAX, min(W_MAX, W_MAX * b / math.radians(40))), "retreat"
+
     def step(s):
         now = time.monotonic(); dt = 0.05; s.read_goal(); p = s.pose()
         if p is not None:
@@ -145,6 +177,12 @@ class Smooth(Node):
                 d = math.hypot(p[0] - s.last_xy[0], p[1] - s.last_xy[1])
                 if d < 0.5: s.odo += d
             s.last_xy = p[:2]
+        healthy = now - s.t_imu <= IMU_GAP_S and s.imu_ok and now - s.imu_ok_t >= IMU_RESUME_S
+        if healthy:
+            s.paused_t = None; s.rt_tgt = None
+            if p is not None and getattr(s, "pose_age", 9.0) < 1.0 and (not s.crumbs or math.hypot(p[0] - s.crumbs[-1][0], p[1] - s.crumbs[-1][1]) > 0.3):
+                s.crumbs = (s.crumbs + [p[:2]])[-60:]
+        elif s.paused_t is None: s.paused_t = now
         mode = s.goal.get("mode", "stop"); cruise = float(s.goal.get("v", CRUISE))
         age = now - s.t_scan; tv = 0.0; tw = 0.0; why = ""
         if mode == "stop": why = "goal stop"
@@ -157,8 +195,9 @@ class Smooth(Node):
             right = max(s.ray(math.radians(-a), pts) for a in (45, 60, 75, 90))
             s.spin = float(s.goal.get("dir", 1.0 if left >= right else -1.0)); s.spin_t = now; s.goal = {"mode": "gap", "v": CRUISE}
             why = "spin"
-        elif now - s.t_imu > IMU_GAP_S: why = "stop: imu paused"; s.spin = None; s.imu_ok_t = now
-        elif not s.imu_ok or now - s.imu_ok_t < IMU_RESUME_S: why = "stop: imu paused"; s.spin = None
+        elif now - s.t_imu > IMU_GAP_S or not s.imu_ok or now - s.imu_ok_t < IMU_RESUME_S:
+            if now - s.t_imu > IMU_GAP_S: s.imu_ok_t = now
+            s.spin = None; tv, tw, why = s.retreat(now, p, age)
         elif now - s.bump_t < 0.6: why = "bump/stall"
         elif now - s.bump_t < 2.2 and s.ray(0.0, s.pts(), -1) > STOP_M:   # recover: ease back ~0.1 m, then spin to open side
             why = "backoff"; tv = -0.07
@@ -225,7 +264,7 @@ class Smooth(Node):
                 s.d_prev = d
         # ease
         if why.startswith("stop") or why in ("bump/stall",) or why.startswith("lidar stale"): s.v = 0.0
-        elif why == "backoff": s.v = tv
+        elif why in ("backoff", "retreat"): s.v = tv
         elif tv > s.v: s.v = min(tv, s.v + ACC * dt)
         else: s.v = max(tv, s.v - DEC * dt)
         if s.spin is not None and why in ("spin", "spin pause"): s.w = tw

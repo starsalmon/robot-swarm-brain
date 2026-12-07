@@ -1,0 +1,71 @@
+{
+ "frame": "map",
+ "base_map": "house_live_20261207k",
+ "note": "Same zones as house_live_20261207i (k was continued from i, same map frame). No-go zones in the map frame of base map house_live_20261207i (valid when SLAM continues from its posegraph). The SLAM map itself is never edited; planners treat these polygons as walls.",
+ "zones": [
+  {
+   "name": "glass_door_lower_left",
+   "why": "Glass door along the diagonal at the bottom-left end of the central hallway (Cain, 2026-12-07); lidar sees through it, so the corridor and rays beyond are not real floor.",
+   "door": [
+    [
+     2.0,
+     -3.9
+    ],
+    [
+     2.6,
+     -4.7
+    ],
+    [
+     2.85,
+     -5.18
+    ]
+   ],
+   "poly": [
+    [
+     2.85,
+     -5.18
+    ],
+    [
+     2.6,
+     -4.7
+    ],
+    [
+     2.0,
+     -3.9
+    ],
+    [
+     1.95,
+     -3.95
+    ],
+    [
+     1.95,
+     -4.55
+    ],
+    [
+     -6.3,
+     -4.55
+    ],
+    [
+     -6.3,
+     -16.0
+    ],
+    [
+     3.4,
+     -16.0
+    ],
+    [
+     3.4,
+     -7.95
+    ],
+    [
+     3.15,
+     -7.5
+    ],
+    [
+     3.1,
+     -6.0
+    ]
+   ]
+  }
+ ]
+}
