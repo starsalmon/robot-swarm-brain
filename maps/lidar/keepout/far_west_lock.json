@@ -1,0 +1,29 @@
+{
+ "frame": "map",
+ "base_map": "house_live_20261207i/k (same frame)",
+ "note": "TEMPORARY, optional: far-west rooms (x < -3.5) are out of the garage AP :3B's range while UniFi locks the drive board to :3B (2026-12-07: -87 to -94 dBm, link lost). smooth_map_run.sh adds it by default (FARWEST_KEEPOUT=1); set FARWEST_KEEPOUT=0 once the board can use :16 there.",
+ "zones": [
+  {
+   "name": "far_west_wifi",
+   "why": "drive-board Wi-Fi dead zone while locked to :3B",
+   "poly": [
+    [
+     -3.5,
+     -20.0
+    ],
+    [
+     -3.5,
+     20.0
+    ],
+    [
+     -30.0,
+     20.0
+    ],
+    [
+     -30.0,
+     -20.0
+    ]
+   ]
+  }
+ ]
+}
