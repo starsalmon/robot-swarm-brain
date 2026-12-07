@@ -1,0 +1,9 @@
+# ros2 bag record QoS overrides: micro-ROS best-effort topics (otherwise the recorder may not match them)
+/rover/drive_diag:
+  reliability: best_effort
+  history: keep_last
+  depth: 10
+/rover/tof/wifi:
+  reliability: best_effort
+  history: keep_last
+  depth: 10

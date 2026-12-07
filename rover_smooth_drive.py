@@ -37,6 +37,8 @@ SPIN_W = E("SPIN_W", 0.09)          # rare dead-end spin (v=0)
 IMU_GAP_S = E("IMU_GAP_S", 0.5)         # no IMU sample this long => pause (imu_ok is only 1 Hz / 2 s)
 IMU_RESUME_S = E("IMU_RESUME_S", 1.0)   # resume this long after /rover/odom/imu_ok comes back
 SPIN_MAX_RATE = E("SPIN_MAX_RATE", 0.6)   # rad/s gyro; cut a spin burst above this so scan matching keeps up
+SPIN_W_MAX = E("SPIN_W_MAX", 0.18); SPIN_W_STEP = E("SPIN_W_STEP", 0.03)   # raise spin power per burst while the gyro sees no turn
+SPIN_MIN_RAD = E("SPIN_MIN_RAD", 0.05); SPIN_ESCAPE_S = E("SPIN_ESCAPE_S", 10.0)    # < this per burst = not turning; wedged this long => back out
 SPIN_ON_S = E("SPIN_ON_S", 0.35); SPIN_OFF_S = E("SPIN_OFF_S", 0.8)   # dead-end spins: short bursts + scan-match pauses
 COAST_S = E("COAST_S", 0.35); STALE_S = E("STALE_S", 1.0)
 NOSE = 0.12; HALF_W = 0.17; SELF_M = 0.12
@@ -184,10 +186,20 @@ class Smooth(Node):
                 if best is None or sc > best[0]: best = (sc, d, cl)
             _, d, cl = best
             if s.spin is not None:                 # dead-end: spin in short bursts, pausing for scan match, until a gap shows up front
-                ph = (now - s.spin_t) % (SPIN_ON_S + SPIN_OFF_S)
-                tw = math.copysign(SPIN_W, s.spin) if ph < SPIN_ON_S else 0.0; why = "spin" if ph < SPIN_ON_S else "spin pause"
+                if getattr(s, "sp_id", None) != s.spin_t:   # new spin: reset gyro bookkeeping
+                    s.sp_id = s.spin_t; s.sp_w = SPIN_W; s.sp_rot = 0.0; s.sp_burst = 0.0; s.sp_k = -1
+                k = int((now - s.spin_t) // (SPIN_ON_S + SPIN_OFF_S)); ph = (now - s.spin_t) % (SPIN_ON_S + SPIN_OFF_S)
+                if k != s.sp_k:                    # burst ended: no rotation on the gyro => more power next burst (carpet)
+                    if s.sp_k >= 0 and s.sp_burst < SPIN_MIN_RAD: s.sp_w = min(SPIN_W_MAX, s.sp_w + SPIN_W_STEP)
+                    s.sp_k = k; s.sp_burst = 0.0
+                rot = abs(s.gz) * dt; s.sp_rot += rot; s.sp_burst += rot
+                tw = math.copysign(s.sp_w, s.spin) if ph < SPIN_ON_S else 0.0; why = "spin" if ph < SPIN_ON_S else "spin pause"
                 if abs(s.gz) > SPIN_MAX_RATE: tw = 0.0; why = "spin pause"   # slippery floor (tiles): same duty spins ~3x faster
                 if (ahead > 0.6 and ph >= SPIN_ON_S) or (now - s.spin_t) > 15: s.spin = None
+                elif now - s.spin_t > SPIN_ESCAPE_S and s.sp_rot < 0.35:   # wedged even at full spin power: back out, then turn
+                    s.spin = None; s.escapes = [e for e in getattr(s, "escapes", []) if now - e < 120] + [now]
+                    if len(s.escapes) > 2: s.goal = {"mode": "stop"}; s.ev("stuck: gave up"); why = "stop: stuck"
+                    else: s.bump_t = now - 0.6; s.ev("spin stuck: backing out"); why = "backoff"
             elif ahead < STOP_M or (l8 is not None and l8 < L8_STOP_M):
                 why = f"stop: ahead {ahead:.2f}" + (f" l8 {l8:.2f}" if l8 else "")
                 s.v = 0.0
@@ -221,7 +233,7 @@ class Smooth(Node):
         active = mode != "stop" and (abs(s.v) > 0.005 or abs(s.w) > 0.005)
         m = Twist(); m.linear.x = s.v if active else 0.0; m.angular.z = s.w if active else 0.0
         if not active: s.w = 0.0
-        s.pcmd.publish(m); b = Bool(); b.data = mode != "stop"; s.pses.publish(b)   # steady for the whole run: the drive board beeps on every session edge (spin bursts toggled it); s.why = why; s.pose_last = p
+        s.pcmd.publish(m); b = Bool(); b.data = mode != "stop"; s.pses.publish(b); s.why = why; s.pose_last = p   # session steady for the whole run: the drive board beeps on every session edge
 
     def status(s):
         p = getattr(s, "pose_last", None)
