@@ -221,7 +221,7 @@ class Smooth(Node):
         active = mode != "stop" and (abs(s.v) > 0.005 or abs(s.w) > 0.005)
         m = Twist(); m.linear.x = s.v if active else 0.0; m.angular.z = s.w if active else 0.0
         if not active: s.w = 0.0
-        s.pcmd.publish(m); b = Bool(); b.data = active; s.pses.publish(b); s.why = why; s.pose_last = p
+        s.pcmd.publish(m); b = Bool(); b.data = mode != "stop"; s.pses.publish(b)   # steady for the whole run: the drive board beeps on every session edge (spin bursts toggled it); s.why = why; s.pose_last = p
 
     def status(s):
         p = getattr(s, "pose_last", None)
