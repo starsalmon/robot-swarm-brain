@@ -2,7 +2,7 @@
 # Fresh smooth mapping run: smooth_map_run.sh NAME MINUTES
 #  - fresh slam_toolbox, live PNG every 20 s, map-pose helper for steer.py
 #  - rosbag of scan/imu/odom/tf/cmd_vel to /data/swarm/logs/bags/NAME_<time>
-#  - rover_map_guard (SLAM vs gyro yaw) + autosave NAME_autoHHMM every 4 min (skipped once the guard trips)
+#  - rover_map_guard (SLAM vs gyro yaw) + autosave NAME_autoHHMM after 60 s, then every 4 min (skipped once the guard trips)
 #  - rover_smooth_drive + steer.py for MINUTES. End early: touch /data/swarm/logs/smooth/STOP. Clean up: smooth_end.sh
 set -u
 NAME=${1:?name}; MIN=${2:-40}
@@ -20,7 +20,7 @@ docker run -d --name rover-bag --network host -e ROS_DOMAIN_ID=0 -e FASTRTPS_DEF
   -v $R:/opt/fleet:ro -v /data/swarm/logs:/logs ros:jazzy-ros-base bash -c "source /opt/ros/jazzy/setup.bash && exec ros2 bag record -s sqlite3 -o /logs/bags/${NAME}_$(date +%H%M) /rover/scan_sync /rover/scan /imu/data /rover/imu/stamped /rover/odom/wheel /odometry/filtered /tf /tf_static /cmd_vel /rover/odom/imu_ok /rover/bump /rover/stall" >/dev/null
 docker run -d --name rover-guard --network host -e TZ=Australia/Melbourne -e ROS_DOMAIN_ID=0 -e FASTRTPS_DEFAULT_PROFILES_FILE=/opt/fleet/fastdds_udp.xml \
   -v $R:/opt/fleet:ro -v /data/swarm/logs:/logs ros:jazzy-ros-base bash -c "source /opt/ros/jazzy/setup.bash && exec python3 -u /opt/fleet/rover_map_guard.py" >/dev/null
-nohup bash -c "while true; do sleep 240; [ -e $S/GUARD_TRIP ] && continue; cd $L && timeout 90 bash save_manual_map.sh ${NAME}_auto\$(date +%H%M) >/dev/null 2>&1 && echo \"\$(date +%T) autosave ${NAME}_auto\$(date +%H%M)\" >> $S/autosave.log; done" >/dev/null 2>&1 &
+nohup bash -c "sleep 60; first=1; while true; do [ -z \$first ] && sleep 240; first=; [ -e $S/GUARD_TRIP ] && continue; cd $L && timeout 90 bash save_manual_map.sh ${NAME}_auto\$(date +%H%M) >/dev/null 2>&1 && echo \"\$(date +%T) autosave ${NAME}_auto\$(date +%H%M)\" >> $S/autosave.log; done" >/dev/null 2>&1 &
 echo $! > $S/autosave.pid
 sleep 5
 CRUISE=${CRUISE:-0.10} nohup python3 $R/tools/rover_live_map/steer.py $MIN > $S/steer_${NAME}.log 2>&1 &
