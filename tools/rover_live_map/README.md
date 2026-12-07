@@ -22,3 +22,9 @@ Stop-start bursts smeared the map, so live mapping now uses a continuous control
   Goal: `/data/swarm/logs/smooth/goal.json`; status: `/data/swarm/logs/smooth/status.json`.
 - `steer.py MINUTES`: keeps feeding the nearest reachable frontier (via `frontier.py` in `rover-lidar-slam`) as
   waypoints without stopping the rover; blacklists goals with no progress for 25 s. `touch /data/swarm/logs/smooth/STOP` ends it.
+
+## Yaw-robust mapping runs (2026-12-07)
+- `rover_odom.py` unwraps the board's integrated yaw into a gap-proof continuous yaw (rebases on board reboot / stamp jumps, drops >45 deg glitches); the EKF fuses that yaw (`imu0_relative`), so Wi-Fi IMU dropouts no longer freeze heading.
+- `rover_smooth_drive.py` pauses on IMU gaps (>0.5 s or imu_ok false) and resumes 1 s after recovery; dead-end spins are 0.35 s bursts with 0.8 s scan-match pauses.
+- `rover_map_guard.py` stops Rover (STOP + GUARD_TRIP) if SLAM and gyro yaw deltas disagree by >25 deg over 4 s; autosave stops once tripped.
+- `./smooth_map_run.sh NAME MINUTES` = fresh SLAM, smooth controller, guard, rosbag (/data/swarm/logs/bags), autosave every 240 s, steer. `./smooth_end.sh` tears it all down.

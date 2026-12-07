@@ -47,6 +47,7 @@ MAN_RE = re.compile(r"ps4_man=(\d)")
 # direction and distance and the unsigned topic only keeps its baseline; otherwise the old unsigned+command logic runs.
 SIGNED_FRESH = float(os.environ.get("ROVER_ODOM_SIGNED_FRESH_S", "1.0"))
 USE_SIGNED = os.environ.get("ROVER_ODOM_USE_SIGNED", "1") == "1"
+YAW_COV = float(os.environ.get("ROVER_ODOM_IMU_YAW_COV", "0.004"))  # board-integrated yaw, fused as absolute yaw by the EKF
 
 
 def quat(r, p, y):
@@ -86,6 +87,7 @@ class RoverOdom(Node):
         self.pub_imu_ok = self.create_publisher(Bool, "/rover/odom/imu_ok", 10)
         self.imu_t = None
         self.imu_ok_prev = None
+        self.board_yaw = None; self.board_t = 0.0; self.cont_yaw = 0.0; self.yaw_rebase = 0; self.yaw_glitch = 0
         self.burst = [0, 0]
         self.last = [None, None]
         self.last_t = [None, None]
@@ -199,10 +201,31 @@ class RoverOdom(Node):
 
     def on_imu(self, m):
         self.imu_t = time.monotonic()
+        # Gap-proof yaw (2026-12-07): the drive board integrates yaw on-board through Wi-Fi gaps and sends it in
+        # orientation. Unwrap it into a continuous yaw so the EKF gets the full rotation after a dropout; a board
+        # reboot (its uptime stamp goes backwards) or a one-message glitch re-references instead of jumping.
+        q = m.orientation
+        board_yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
+        bt = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
+        if self.board_yaw is not None:
+            d = math.atan2(math.sin(board_yaw - self.board_yaw), math.cos(board_yaw - self.board_yaw))
+            gap = bt - self.board_t
+            if gap < 0 or gap > 60:
+                self.yaw_rebase += 1
+                self.get_logger().warn(f"IMU board stamp jumped ({gap:+.1f}s): board reboot? yaw re-referenced, no jump")
+            elif gap < 0.2 and abs(d) > math.radians(45):
+                self.yaw_glitch += 1   # >225 deg/s between consecutive samples: not a real turn on this chassis
+                d = None
+            if d is not None and 0 <= gap <= 60:
+                self.cont_yaw += d
+        if self.board_yaw is None or d is not None or gap < 0 or gap > 60:
+            self.board_yaw, self.board_t = board_yaw, bt
+        qq = quat(0, 0, self.cont_yaw)
+        m.orientation.x, m.orientation.y, m.orientation.z, m.orientation.w = qq
         m.header.stamp = self.get_clock().now().to_msg()
         m.header.frame_id = "imu_link"
         m.angular_velocity_covariance = [0.01, 0, 0, 0, 0.01, 0, 0, 0, 0.0004]
-        m.orientation_covariance = [0.01, 0, 0, 0, 0.01, 0, 0, 0, 0.05]
+        m.orientation_covariance = [0.01, 0, 0, 0, 0.01, 0, 0, 0, YAW_COV]
         m.linear_acceleration_covariance = [0.2, 0, 0, 0, 0.2, 0, 0, 0, 0.2]
         self.pub_imu.publish(m)
 
@@ -234,7 +257,7 @@ class RoverOdom(Node):
         self.pub.publish(o)
 
     def log(self):
-        self.get_logger().info(f"ticks L{self.total[0]} R{self.total[1]} (idle-rejected L{self.rejected[0]} R{self.rejected[1]} burst L{self.burst[0]} R{self.burst[1]}) imu_ok={self.imu_ok()} ps4_man={int(self.ps4_man)} signed={int(self.signed_fresh(0))}{int(self.signed_fresh(1))} diag_n={self.diag_n} sign L{self.sign[0]:+.0f} R{self.sign[1]:+.0f} pose x={self.x:.3f} y={self.y:.3f} th={math.degrees(self.th):.1f}deg")
+        self.get_logger().info(f"ticks L{self.total[0]} R{self.total[1]} (idle-rejected L{self.rejected[0]} R{self.rejected[1]} burst L{self.burst[0]} R{self.burst[1]}) imu_ok={self.imu_ok()} ps4_man={int(self.ps4_man)} signed={int(self.signed_fresh(0))}{int(self.signed_fresh(1))} diag_n={self.diag_n} sign L{self.sign[0]:+.0f} R{self.sign[1]:+.0f} pose x={self.x:.3f} y={self.y:.3f} th={math.degrees(self.th):.1f}deg imu_yaw={math.degrees(self.cont_yaw):.1f}deg rebase={self.yaw_rebase} glitch={self.yaw_glitch}")
 
 
 def main():
