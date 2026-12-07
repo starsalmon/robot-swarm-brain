@@ -21,6 +21,8 @@ try:
         try: p = mp()
         except Exception as e: log("no pose", e); continue
         st = status(); now = time.time()
+        if any("stuck: gave up" in e for e in st.get("ev", [])):   # rover_smooth_drive exhausted its escapes: end, never loop
+            log("rover reports stuck (escapes exhausted): ending run"); open(STOPF, "a").close(); break
         if goal is not None:
             d = math.hypot(goal[0] - p["x"], goal[1] - p["y"])
             if d < best_d - 0.25: best_d = d; t_best = now
