@@ -18,9 +18,9 @@ mkdir -p $S /data/swarm/logs/bags; rm -f $S/STOP $S/GUARD_TRIP
 echo "=== $(date) smooth_map_run $NAME ${MIN}min" >> $L/manual_map.log
 BASE=${BASE:-}; [ -n "$BASE" ] && [ -z "${KEEPOUT:-}" ] && [ -f "$L/keepout/$BASE.json" ] && KEEPOUT=maps/lidar/keepout/$BASE.json
 KEEPOUT=${KEEPOUT:-}; [ -n "$KEEPOUT" ] && { [ -f "$R/$KEEPOUT" ] || { echo "no keep-out file $R/$KEEPOUT"; exit 1; }; }
-# Optional extra masks merged on top. FARWEST_KEEPOUT=1 (default while UniFi locks the drive board to the garage AP
-# :3B) adds maps/lidar/keepout/far_west_lock.json (x < -3.5, out of :3B's range). FARWEST_KEEPOUT=0 to drop it.
-FARWEST_KEEPOUT=${FARWEST_KEEPOUT:-1}; KEEPOUT_EXTRA=${KEEPOUT_EXTRA:-}
+# Optional extra masks merged on top. FARWEST_KEEPOUT=1 adds maps/lidar/keepout/far_west_lock.json (x < -3.5): use it
+# only if the drive board is locked to the garage AP :3B again. Off by default (both APs allowed, u.FL antenna fitted).
+FARWEST_KEEPOUT=${FARWEST_KEEPOUT:-0}; KEEPOUT_EXTRA=${KEEPOUT_EXTRA:-}
 [ "$FARWEST_KEEPOUT" = 1 ] && KEEPOUT_EXTRA="$KEEPOUT_EXTRA maps/lidar/keepout/far_west_lock.json"
 if [ -n "$(echo $KEEPOUT_EXTRA)" ]; then
   python3 - "$R/maps/lidar/keepout/_active.json" $KEEPOUT $KEEPOUT_EXTRA <<'PY' || exit 1
