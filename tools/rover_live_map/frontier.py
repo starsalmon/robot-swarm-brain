@@ -1,0 +1,55 @@
+# frontier planner for d.py
+import json, subprocess, io, math, collections
+import numpy as np
+BL = "/tmp/gb_blacklist.json"
+def load():
+    a = np.load("/tmp/map.npy"); meta = json.load(open("/tmp/map_meta.json"))
+    return a, meta
+def dilate(m, r):
+    out = m.copy()
+    for dy in range(-r, r + 1):
+        for dx in range(-r, r + 1):
+            if dx * dx + dy * dy > r * r: continue
+            out |= np.roll(np.roll(m, dy, 0), dx, 1)
+    return out
+def plan(px, py, min_d=1.0, infl=5):
+    a, M = load(); res = M["res"]; H, W = a.shape
+    occ = a > 50; unk = a < 0; free = (a >= 0) & (a <= 25)
+    bad = dilate(occ, infl)
+    pas = free & ~bad
+    cx, cy = int((px - M["ox"]) / res), int((py - M["oy"]) / res)
+    yy, xx = np.ogrid[:H, :W]; near = (xx - cx) ** 2 + (yy - cy) ** 2 <= 100
+    pas = pas | (near & free)
+    fr = free & ~bad & (np.roll(unk, 1, 0) | np.roll(unk, -1, 0) | np.roll(unk, 1, 1) | np.roll(unk, -1, 1))
+    try: bl = json.load(open(BL))
+    except Exception: bl = []
+    dist = np.full(a.shape, -1, np.int32); par = {}
+    q = collections.deque([(cy, cx)]); dist[cy, cx] = 0; best = None
+    while q:
+        y, x = q.popleft()
+        if fr[y, x] and dist[y, x] * res >= min_d:
+            wx, wy = M["ox"] + (x + .5) * res, M["oy"] + (y + .5) * res
+            if all(math.hypot(wx - b[0], wy - b[1]) > 0.8 for b in bl):
+                n = fr[max(0, y - 8):y + 9, max(0, x - 8):x + 9].sum()
+                if n >= 10: best = (y, x); break
+        for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)):
+            ny, nx = y + dy, x + dx
+            if 0 <= ny < H and 0 <= nx < W and dist[ny, nx] < 0 and pas[ny, nx]:
+                dist[ny, nx] = dist[y, x] + 1; par[(ny, nx)] = (y, x); q.append((ny, nx))
+    if best is None: return None
+    path = [best]
+    while path[-1] != (cy, cx): path.append(par[path[-1]])
+    path.reverse()
+    wps = [path[i] for i in range(12, len(path), 12)]
+    if not wps or wps[-1] != path[-1]: wps.append(path[-1])
+    return [(M["ox"] + (x + .5) * res, M["oy"] + (y + .5) * res) for y, x in wps], len(path) * res
+def blacklist(x, y):
+    try: bl = json.load(open(BL))
+    except Exception: bl = []
+    bl.append([x, y]); json.dump(bl, open(BL, "w"))
+
+if __name__ == "__main__":
+    import sys
+    if sys.argv[1] == "bl": blacklist(float(sys.argv[2]), float(sys.argv[3])); print("{}")
+    else:
+        r = plan(float(sys.argv[1]), float(sys.argv[2]), infl=int(sys.argv[3]) if len(sys.argv) > 3 else 5); print(json.dumps(r))

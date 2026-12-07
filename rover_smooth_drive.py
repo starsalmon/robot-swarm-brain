@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+"""Rover smooth drive (2026-12-07): continuous closed-loop driving for live mapping, like a PS4 stick.
+
+20 Hz /cmd_vel + /rover/session. Steering = follow-the-gap over body-wide lidar corridors, biased toward a goal
+(map-frame waypoints or a heading) read from GOAL_FILE, so the assistant steers live while it keeps rolling.
+Speed eases up/down (accel/decel limits) and scales with clearance; arcs stay gentle (firmware mix caps the
+differential, and we slew angular.z). Obstacle checks never skip: corridor < STOP_M or L8 centre < L8_STOP_M or
+bump/stall => stop; a lidar gap > COAST_S coasts slowly, > STALE_S stops. Never touches /fleet/allow_drive.
+
+GOAL_FILE JSON: {"mode":"wps","wps":[[x,y],...]} | {"mode":"heading","yaw":deg} | {"mode":"gap"} | {"mode":"stop"}
+  optional "v" (cruise m/s). Status -> STATUS_FILE at 4 Hz.
+"""
+import json, math, os, time
+import rclpy
+from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
+from geometry_msgs.msg import Twist
+from sensor_msgs.msg import LaserScan
+from std_msgs.msg import Bool, Float32, Float32MultiArray
+from tf2_ros import Buffer, TransformListener
+
+E = lambda k, d: type(d)(os.environ.get(k, d))
+GOAL_FILE = E("GOAL_FILE", "/logs/smooth/goal.json")
+STATUS_FILE = E("STATUS_FILE", "/logs/smooth/status.json")
+CRUISE = E("CRUISE", 0.13)          # m/s
+V_MIN = E("V_MIN", 0.06)            # slowest rolling speed near obstacles
+STOP_M = E("STOP_M", 0.20)          # corridor clearance from the nose => stop
+SLOW_M = E("SLOW_M", 0.80)          # start slowing below this clearance
+L8_STOP_M = E("L8_STOP_M", 0.15)
+ACC = E("ACC", 0.12)                # m/s^2 ease-in
+DEC = E("DEC", 0.35)                # m/s^2 ease-out (safety stop is immediate)
+W_MAX = E("W_MAX", 0.06)            # firmware differential cap while rolling
+W_SLEW = E("W_SLEW", 0.12)          # per second
+SPIN_W = E("SPIN_W", 0.09)          # rare dead-end spin (v=0)
+COAST_S = E("COAST_S", 0.35); STALE_S = E("STALE_S", 1.0)
+NOSE = 0.12; HALF_W = 0.17; SELF_M = 0.12
+WP_TOL = 0.35
+
+
+def wrap(a):
+    return (a + math.pi) % (2 * math.pi) - math.pi
+
+
+class Smooth(Node):
+    def __init__(s):
+        super().__init__("rover_smooth_drive")
+        s.scan = None; s.t_scan = -1e9; s.cols = None; s.t_cols = -1e9; s.bump_t = -1e9
+        s.v = 0.0; s.w = 0.0; s.d_prev = 0.0; s.goal = {"mode": "stop"}; s.goal_mt = 0
+        s.spin = None; s.blocked_since = None; s.why = ""; s.odo = 0.0; s.last_xy = None; s.events = []
+        q = qos_profile_sensor_data
+        s.create_subscription(LaserScan, "/rover/scan", s.on_scan, q)
+        s.create_subscription(Float32MultiArray, "/rover/tof/l8_cols", s.on_cols, q)
+        s.create_subscription(Bool, "/rover/bump", lambda m: m.data and s.ev("bump"), 10)
+        s.create_subscription(Bool, "/rover/stall", lambda m: m.data and s.ev("stall"), 10)
+        s.batt = None
+        s.create_subscription(Float32, "/rover/battery/voltage", lambda m: setattr(s, "batt", m.data), q)
+        s.pcmd = s.create_publisher(Twist, "/cmd_vel", 10)
+        s.pses = s.create_publisher(Bool, "/rover/session", 10)
+        s.tfb = Buffer(); TransformListener(s.tfb, s)
+        os.makedirs(os.path.dirname(STATUS_FILE), exist_ok=True)
+        s.create_timer(0.05, s.step); s.create_timer(0.25, s.status)
+        s.get_logger().info("rover_smooth_drive up")
+
+    def on_scan(s, m): s.scan = m; s.t_scan = time.monotonic()
+    def on_cols(s, m): s.cols = list(m.data); s.t_cols = time.monotonic()
+    def ev(s, k): s.bump_t = time.monotonic(); s.events = (s.events + [time.strftime("%H:%M:%S ") + k])[-10:]
+
+    def pose(s):
+        try:
+            t = s.tfb.lookup_transform("map", "base_link", rclpy.time.Time())
+            q = t.transform.rotation
+            st = t.header.stamp.sec + t.header.stamp.nanosec * 1e-9
+            s.pose_age = self_now = s.get_clock().now().nanoseconds * 1e-9 - st
+            return t.transform.translation.x, t.transform.translation.y, math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
+        except Exception:
+            return None
+
+    def pts(s):
+        m = s.scan; out = []
+        if m is None: return out
+        for i, r in enumerate(m.ranges):
+            if math.isfinite(r) and SELF_M < r < m.range_max:
+                a = m.angle_min + i * m.angle_increment
+                out.append((r * math.cos(a), r * math.sin(a)))
+        return out
+
+    @staticmethod
+    def ray(h, pts, sign=1):
+        ch, sh = math.cos(-h), math.sin(-h); best = 3.0
+        for x, y in pts:
+            xr = sign * (x * ch - y * sh); yr = x * sh + y * ch
+            if xr > 0 and abs(yr) < HALF_W: best = min(best, xr - NOSE)
+        return best
+
+    def l8(s):
+        if s.cols is None or time.monotonic() - s.t_cols > 0.6 or len(s.cols) != 8: return None
+        v = [c for c in s.cols[2:6] if c > 0.02]
+        return min(v) if v else None
+
+    def read_goal(s):
+        try:
+            mt = os.stat(GOAL_FILE).st_mtime
+            if mt != s.goal_mt: s.goal = json.load(open(GOAL_FILE)); s.goal_mt = mt
+        except Exception:
+            pass
+
+    def want_rel(s, p):
+        """Desired direction relative to the nose (rad) or None for 'straight on / best gap'."""
+        g = s.goal; mode = g.get("mode")
+        if p is None: return None
+        if mode == "wps":
+            wps = g.get("wps") or []
+            while wps and math.hypot(wps[0][0] - p[0], wps[0][1] - p[1]) < WP_TOL: wps.pop(0)
+            if not wps: return None
+            return wrap(math.atan2(wps[0][1] - p[1], wps[0][0] - p[0]) - p[2])
+        if mode == "heading": return wrap(math.radians(g["yaw"]) - p[2])
+        return None
+
+    def step(s):
+        now = time.monotonic(); dt = 0.05; s.read_goal(); p = s.pose()
+        if p is not None:
+            if s.last_xy is not None:
+                d = math.hypot(p[0] - s.last_xy[0], p[1] - s.last_xy[1])
+                if d < 0.5: s.odo += d
+            s.last_xy = p[:2]
+        mode = s.goal.get("mode", "stop"); cruise = float(s.goal.get("v", CRUISE))
+        age = now - s.t_scan; tv = 0.0; tw = 0.0; why = ""
+        if mode == "stop": why = "goal stop"
+        elif mode == "back":   # assistant-requested ease-back (rear corridor checked), e.g. off a curtain
+            if s.ray(0.0, s.pts(), -1) > STOP_M and age < STALE_S: why = "backoff"; tv = -0.07
+            else: why = "stop: behind"
+        elif mode == "spin" and s.spin is None and age < STALE_S:   # assistant-requested slow in-place spin to the open side
+            pts = s.pts()
+            left = max(s.ray(math.radians(a), pts) for a in (45, 60, 75, 90))
+            right = max(s.ray(math.radians(-a), pts) for a in (45, 60, 75, 90))
+            s.spin = float(s.goal.get("dir", 1.0 if left >= right else -1.0)); s.spin_t = now; s.goal = {"mode": "gap", "v": CRUISE}
+            why = "spin"
+        elif now - s.bump_t < 0.6: why = "bump/stall"
+        elif now - s.bump_t < 2.2 and s.ray(0.0, s.pts(), -1) > STOP_M:   # recover: ease back ~0.1 m, then spin to open side
+            why = "backoff"; tv = -0.07
+            if now - s.bump_t > 2.0 and s.spin is None:
+                pts = s.pts()
+                left = max(s.ray(math.radians(a), pts) for a in (45, 60, 75, 90))
+                right = max(s.ray(math.radians(-a), pts) for a in (45, 60, 75, 90))
+                s.spin = 1.0 if left >= right else -1.0; s.spin_t = now
+        elif age > STALE_S: why = f"lidar stale {age:.1f}s"
+        elif mode == "wps" and not s.goal.get("wps"): why = "wps done"
+        elif mode in ("wps", "heading") and (p is None or getattr(s, "pose_age", 0.0) > 2.0): why = "stop: no map pose (slam?)"
+        else:
+            pts = s.pts(); want = s.want_rel(p)
+            ahead = s.ray(0.0, pts); l8 = s.l8()
+            # follow-the-gap with goal bias + hysteresis
+            best = None
+            for k in range(-12, 13):
+                d = math.radians(5 * k); cl = s.ray(d, pts)
+                bias = 0.0 if want is None else abs(wrap(d - want))
+                sc = min(cl, 1.6) - 0.55 * bias - 0.25 * abs(d - s.d_prev) - (0.1 * abs(d) if want is None else 0)
+                if cl < 0.30: sc -= 5
+                if best is None or sc > best[0]: best = (sc, d, cl)
+            _, d, cl = best
+            if s.spin is not None:                 # dead-end: slow spin until a real gap shows up front
+                tw = math.copysign(SPIN_W, s.spin); why = "spin"
+                if ahead > 0.6 or (now - s.spin_t) > 8: s.spin = None
+            elif ahead < STOP_M or (l8 is not None and l8 < L8_STOP_M):
+                why = f"stop: ahead {ahead:.2f}" + (f" l8 {l8:.2f}" if l8 else "")
+                s.v = 0.0
+                if s.blocked_since is None: s.blocked_since = now
+                if now - s.blocked_since > 1.5:
+                    left = max(s.ray(math.radians(a), pts) for a in (45, 60, 75, 90))
+                    right = max(s.ray(math.radians(-a), pts) for a in (45, 60, 75, 90))
+                    s.spin = 1.0 if left >= right else -1.0; s.spin_t = now; s.blocked_since = None
+            elif cl < 0.30 and ahead < 0.45:
+                why = "no gap"; s.blocked_since = s.blocked_since or now
+                if now - s.blocked_since > 1.5:
+                    s.spin = 1.0 if d >= 0 else -1.0; s.spin_t = now; s.blocked_since = None
+            else:
+                s.blocked_since = None
+                clear = min(ahead, cl)
+                f = max(0.0, min(1.0, (clear - STOP_M) / (SLOW_M - STOP_M)))
+                tv = V_MIN + (cruise - V_MIN) * f
+                tv *= 1.0 - 0.3 * min(1.0, abs(d) / math.radians(60))
+                if want is not None and abs(want) > math.radians(100) and ahead < 0.6: tv = V_MIN
+                tw = max(-W_MAX, min(W_MAX, W_MAX * d / math.radians(40)))
+                if mode == "raw": tw = float(s.goal.get("w", 0.0))   # calibration: fixed arc, obstacle checks still on
+                if age > COAST_S: tv = min(tv, V_MIN); why = "coast"
+                s.d_prev = d
+        # ease
+        if why.startswith("stop") or why in ("bump/stall",) or why.startswith("lidar stale"): s.v = 0.0
+        elif why == "backoff": s.v = tv
+        elif tv > s.v: s.v = min(tv, s.v + ACC * dt)
+        else: s.v = max(tv, s.v - DEC * dt)
+        if s.spin is not None and why == "spin": s.w = tw
+        else: s.w += max(-W_SLEW * dt, min(W_SLEW * dt, tw - s.w))
+        active = mode != "stop" and (abs(s.v) > 0.005 or abs(s.w) > 0.005)
+        m = Twist(); m.linear.x = s.v if active else 0.0; m.angular.z = s.w if active else 0.0
+        if not active: s.w = 0.0
+        s.pcmd.publish(m); b = Bool(); b.data = active; s.pses.publish(b); s.why = why; s.pose_last = p
+
+    def status(s):
+        p = getattr(s, "pose_last", None)
+        st = dict(t=time.strftime("%H:%M:%S"), v=round(s.v, 3), w=round(s.w, 3), why=s.why, odo=round(s.odo, 2),
+                  pose=None if p is None else [round(p[0], 2), round(p[1], 2), round(math.degrees(p[2]))],
+                  mode=s.goal.get("mode"), wps_left=len(s.goal.get("wps") or []), batt=s.batt, ev=s.events[-3:],
+                  scan_age=round(time.monotonic() - s.t_scan, 2))
+        try:
+            json.dump(st, open(STATUS_FILE + ".tmp", "w")); os.replace(STATUS_FILE + ".tmp", STATUS_FILE)
+        except Exception:
+            pass
+
+
+def main():
+    rclpy.init(); n = Smooth()
+    try: rclpy.spin(n)
+    finally:
+        for _ in range(10): n.pcmd.publish(Twist()); b = Bool(); b.data = False; n.pses.publish(b); time.sleep(0.05)
+        n.destroy_node(); rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    main()
