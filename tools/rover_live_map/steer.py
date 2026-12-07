@@ -33,6 +33,7 @@ try:
             else: continue
         if t_gap and now - t_gap < 15: continue
         r = json.loads(sh("python3", "/tmp/frontier.py", str(p["x"]), str(p["y"])))
+        if r is None: r = json.loads(sh("python3", "/tmp/frontier.py", str(p["x"]), str(p["y"]), "3"))   # tight spot: thinner inflation
         if r is None:
             log("no frontier: gap-follow 15 s"); put({"mode": "gap", "v": CRUISE}); t_gap = now; goal = None; continue
         wps, L = r; t_gap = 0

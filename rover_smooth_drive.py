@@ -31,7 +31,7 @@ ACC = E("ACC", 0.12)                # m/s^2 ease-in
 DEC = E("DEC", 0.35)                # m/s^2 ease-out (safety stop is immediate)
 W_MAX = E("W_MAX", 0.06)            # firmware differential cap while rolling
 W_SLEW = E("W_SLEW", 0.12)          # per second
-SPIN_W = E("SPIN_W", 0.05)          # rare dead-end spin (v=0)
+SPIN_W = E("SPIN_W", 0.09)          # rare dead-end spin (v=0)
 COAST_S = E("COAST_S", 0.35); STALE_S = E("STALE_S", 1.0)
 NOSE = 0.12; HALF_W = 0.17; SELF_M = 0.12
 WP_TOL = 0.35
@@ -126,6 +126,15 @@ class Smooth(Node):
         mode = s.goal.get("mode", "stop"); cruise = float(s.goal.get("v", CRUISE))
         age = now - s.t_scan; tv = 0.0; tw = 0.0; why = ""
         if mode == "stop": why = "goal stop"
+        elif mode == "back":   # assistant-requested ease-back (rear corridor checked), e.g. off a curtain
+            if s.ray(0.0, s.pts(), -1) > STOP_M and age < STALE_S: why = "backoff"; tv = -0.07
+            else: why = "stop: behind"
+        elif mode == "spin" and s.spin is None and age < STALE_S:   # assistant-requested slow in-place spin to the open side
+            pts = s.pts()
+            left = max(s.ray(math.radians(a), pts) for a in (45, 60, 75, 90))
+            right = max(s.ray(math.radians(-a), pts) for a in (45, 60, 75, 90))
+            s.spin = float(s.goal.get("dir", 1.0 if left >= right else -1.0)); s.spin_t = now; s.goal = {"mode": "gap", "v": CRUISE}
+            why = "spin"
         elif now - s.bump_t < 0.6: why = "bump/stall"
         elif now - s.bump_t < 2.2 and s.ray(0.0, s.pts(), -1) > STOP_M:   # recover: ease back ~0.1 m, then spin to open side
             why = "backoff"; tv = -0.07

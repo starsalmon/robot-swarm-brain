@@ -52,4 +52,4 @@ if __name__ == "__main__":
     import sys
     if sys.argv[1] == "bl": blacklist(float(sys.argv[2]), float(sys.argv[3])); print("{}")
     else:
-        r = plan(float(sys.argv[1]), float(sys.argv[2])); print(json.dumps(r))
+        r = plan(float(sys.argv[1]), float(sys.argv[2]), infl=int(sys.argv[3]) if len(sys.argv) > 3 else 5); print(json.dumps(r))
