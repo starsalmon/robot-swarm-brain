@@ -34,6 +34,7 @@ W_SLEW = E("W_SLEW", 0.12)          # per second
 SPIN_W = E("SPIN_W", 0.09)          # rare dead-end spin (v=0)
 IMU_GAP_S = E("IMU_GAP_S", 0.5)         # no IMU sample this long => pause (imu_ok is only 1 Hz / 2 s)
 IMU_RESUME_S = E("IMU_RESUME_S", 1.0)   # resume this long after /rover/odom/imu_ok comes back
+SPIN_MAX_RATE = E("SPIN_MAX_RATE", 0.6)   # rad/s gyro; cut a spin burst above this so scan matching keeps up
 SPIN_ON_S = E("SPIN_ON_S", 0.35); SPIN_OFF_S = E("SPIN_OFF_S", 0.8)   # dead-end spins: short bursts + scan-match pauses
 COAST_S = E("COAST_S", 0.35); STALE_S = E("STALE_S", 1.0)
 NOSE = 0.12; HALF_W = 0.17; SELF_M = 0.12
@@ -57,8 +58,8 @@ class Smooth(Node):
         s.create_subscription(Bool, "/rover/stall", lambda m: m.data and s.ev("stall"), 10)
         s.imu_ok = True; s.imu_ok_t = time.monotonic()   # last time imu_ok went true
         s.create_subscription(Bool, "/rover/odom/imu_ok", s.on_imu_ok, 10)
-        s.t_imu = time.monotonic()
-        s.create_subscription(Imu, "/rover/imu/stamped", lambda m: setattr(s, "t_imu", time.monotonic()), qos_profile_sensor_data)
+        s.t_imu = time.monotonic(); s.gz = 0.0
+        s.create_subscription(Imu, "/rover/imu/stamped", s.on_imu, qos_profile_sensor_data)
         s.batt = None
         s.create_subscription(Float32, "/rover/battery/voltage", lambda m: setattr(s, "batt", m.data), q)
         s.pcmd = s.create_publisher(Twist, "/cmd_vel", 10)
@@ -67,6 +68,9 @@ class Smooth(Node):
         os.makedirs(os.path.dirname(STATUS_FILE), exist_ok=True)
         s.create_timer(0.05, s.step); s.create_timer(0.25, s.status)
         s.get_logger().info("rover_smooth_drive up")
+
+    def on_imu(s, m):
+        s.t_imu = time.monotonic(); s.gz = m.angular_velocity.z
 
     def on_imu_ok(s, m):
         if m.data and not s.imu_ok: s.imu_ok_t = time.monotonic()
@@ -174,6 +178,7 @@ class Smooth(Node):
             if s.spin is not None:                 # dead-end: spin in short bursts, pausing for scan match, until a gap shows up front
                 ph = (now - s.spin_t) % (SPIN_ON_S + SPIN_OFF_S)
                 tw = math.copysign(SPIN_W, s.spin) if ph < SPIN_ON_S else 0.0; why = "spin" if ph < SPIN_ON_S else "spin pause"
+                if abs(s.gz) > SPIN_MAX_RATE: tw = 0.0; why = "spin pause"   # slippery floor (tiles): same duty spins ~3x faster
                 if (ahead > 0.6 and ph >= SPIN_ON_S) or (now - s.spin_t) > 15: s.spin = None
             elif ahead < STOP_M or (l8 is not None and l8 < L8_STOP_M):
                 why = f"stop: ahead {ahead:.2f}" + (f" l8 {l8:.2f}" if l8 else "")
