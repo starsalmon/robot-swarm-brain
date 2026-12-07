@@ -15,12 +15,17 @@ rover_ekf:
                    false, false, false]
     odom0_differential: false
     odom0_queue_size: 10
-    # IMU (MPU, no magnetometer): yaw RATE only. The ESP's integrated yaw is not absolute and
-    # double-counts the gyro; RTAB-Map loop closures correct heading drift via map->odom.
+    # IMU (MPU, no magnetometer): YAW only (2026-12-07), from the drive board's on-board integration,
+    # unwrapped by rover_odom.py into a continuous yaw. It keeps counting through Wi-Fi dropouts, so a turn
+    # made while /imu/data is silent is not lost (yaw-rate-only fusion froze heading and let slam_toolbox
+    # build a 180-deg-flipped copy of a room). Yaw rate is not also fused (same gyro, would double-count).
+    # imu0_relative: odom yaw starts at 0. Reboot jumps are rejected in rover_odom.py (not by a Mahalanobis gate,
+    # which would also reject the legitimate catch-up after a long dropout). Drift is corrected via map->odom.
     imu0: /rover/imu/stamped
-    imu0_config: [false, false, false,  false, false, false,
-                  false, false, false,  false, false, true,
+    imu0_config: [false, false, false,  false, false, true,
+                  false, false, false,  false, false, false,
                   false, false, false]
+    imu0_relative: true
     imu0_differential: false
     imu0_remove_gravitational_acceleration: false
     imu0_queue_size: 20

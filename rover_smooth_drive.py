@@ -15,7 +15,7 @@ import rclpy
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from geometry_msgs.msg import Twist
-from sensor_msgs.msg import LaserScan
+from sensor_msgs.msg import Imu, LaserScan
 from std_msgs.msg import Bool, Float32, Float32MultiArray
 from tf2_ros import Buffer, TransformListener
 
@@ -32,6 +32,9 @@ DEC = E("DEC", 0.35)                # m/s^2 ease-out (safety stop is immediate)
 W_MAX = E("W_MAX", 0.06)            # firmware differential cap while rolling
 W_SLEW = E("W_SLEW", 0.12)          # per second
 SPIN_W = E("SPIN_W", 0.09)          # rare dead-end spin (v=0)
+IMU_GAP_S = E("IMU_GAP_S", 0.5)         # no IMU sample this long => pause (imu_ok is only 1 Hz / 2 s)
+IMU_RESUME_S = E("IMU_RESUME_S", 1.0)   # resume this long after /rover/odom/imu_ok comes back
+SPIN_ON_S = E("SPIN_ON_S", 0.35); SPIN_OFF_S = E("SPIN_OFF_S", 0.8)   # dead-end spins: short bursts + scan-match pauses
 COAST_S = E("COAST_S", 0.35); STALE_S = E("STALE_S", 1.0)
 NOSE = 0.12; HALF_W = 0.17; SELF_M = 0.12
 WP_TOL = 0.35
@@ -52,6 +55,10 @@ class Smooth(Node):
         s.create_subscription(Float32MultiArray, "/rover/tof/l8_cols", s.on_cols, q)
         s.create_subscription(Bool, "/rover/bump", lambda m: m.data and s.ev("bump"), 10)
         s.create_subscription(Bool, "/rover/stall", lambda m: m.data and s.ev("stall"), 10)
+        s.imu_ok = True; s.imu_ok_t = time.monotonic()   # last time imu_ok went true
+        s.create_subscription(Bool, "/rover/odom/imu_ok", s.on_imu_ok, 10)
+        s.t_imu = time.monotonic()
+        s.create_subscription(Imu, "/rover/imu/stamped", lambda m: setattr(s, "t_imu", time.monotonic()), qos_profile_sensor_data)
         s.batt = None
         s.create_subscription(Float32, "/rover/battery/voltage", lambda m: setattr(s, "batt", m.data), q)
         s.pcmd = s.create_publisher(Twist, "/cmd_vel", 10)
@@ -61,6 +68,10 @@ class Smooth(Node):
         s.create_timer(0.05, s.step); s.create_timer(0.25, s.status)
         s.get_logger().info("rover_smooth_drive up")
 
+    def on_imu_ok(s, m):
+        if m.data and not s.imu_ok: s.imu_ok_t = time.monotonic()
+        if not m.data and s.imu_ok: s.ev("imu lost")
+        s.imu_ok = m.data
     def on_scan(s, m): s.scan = m; s.t_scan = time.monotonic()
     def on_cols(s, m): s.cols = list(m.data); s.t_cols = time.monotonic()
     def ev(s, k): s.bump_t = time.monotonic(); s.events = (s.events + [time.strftime("%H:%M:%S ") + k])[-10:]
@@ -135,6 +146,8 @@ class Smooth(Node):
             right = max(s.ray(math.radians(-a), pts) for a in (45, 60, 75, 90))
             s.spin = float(s.goal.get("dir", 1.0 if left >= right else -1.0)); s.spin_t = now; s.goal = {"mode": "gap", "v": CRUISE}
             why = "spin"
+        elif now - s.t_imu > IMU_GAP_S: why = "stop: imu paused"; s.spin = None; s.imu_ok_t = now
+        elif not s.imu_ok or now - s.imu_ok_t < IMU_RESUME_S: why = "stop: imu paused"; s.spin = None
         elif now - s.bump_t < 0.6: why = "bump/stall"
         elif now - s.bump_t < 2.2 and s.ray(0.0, s.pts(), -1) > STOP_M:   # recover: ease back ~0.1 m, then spin to open side
             why = "backoff"; tv = -0.07
@@ -158,9 +171,10 @@ class Smooth(Node):
                 if cl < 0.30: sc -= 5
                 if best is None or sc > best[0]: best = (sc, d, cl)
             _, d, cl = best
-            if s.spin is not None:                 # dead-end: slow spin until a real gap shows up front
-                tw = math.copysign(SPIN_W, s.spin); why = "spin"
-                if ahead > 0.6 or (now - s.spin_t) > 8: s.spin = None
+            if s.spin is not None:                 # dead-end: spin in short bursts, pausing for scan match, until a gap shows up front
+                ph = (now - s.spin_t) % (SPIN_ON_S + SPIN_OFF_S)
+                tw = math.copysign(SPIN_W, s.spin) if ph < SPIN_ON_S else 0.0; why = "spin" if ph < SPIN_ON_S else "spin pause"
+                if (ahead > 0.6 and ph >= SPIN_ON_S) or (now - s.spin_t) > 15: s.spin = None
             elif ahead < STOP_M or (l8 is not None and l8 < L8_STOP_M):
                 why = f"stop: ahead {ahead:.2f}" + (f" l8 {l8:.2f}" if l8 else "")
                 s.v = 0.0
@@ -189,7 +203,7 @@ class Smooth(Node):
         elif why == "backoff": s.v = tv
         elif tv > s.v: s.v = min(tv, s.v + ACC * dt)
         else: s.v = max(tv, s.v - DEC * dt)
-        if s.spin is not None and why == "spin": s.w = tw
+        if s.spin is not None and why in ("spin", "spin pause"): s.w = tw
         else: s.w += max(-W_SLEW * dt, min(W_SLEW * dt, tw - s.w))
         active = mode != "stop" and (abs(s.v) > 0.005 or abs(s.w) > 0.005)
         m = Twist(); m.linear.x = s.v if active else 0.0; m.angular.z = s.w if active else 0.0
@@ -201,7 +215,7 @@ class Smooth(Node):
         st = dict(t=time.strftime("%H:%M:%S"), v=round(s.v, 3), w=round(s.w, 3), why=s.why, odo=round(s.odo, 2),
                   pose=None if p is None else [round(p[0], 2), round(p[1], 2), round(math.degrees(p[2]))],
                   mode=s.goal.get("mode"), wps_left=len(s.goal.get("wps") or []), batt=s.batt, ev=s.events[-3:],
-                  scan_age=round(time.monotonic() - s.t_scan, 2))
+                  scan_age=round(time.monotonic() - s.t_scan, 2), imu_ok=s.imu_ok)
         try:
             json.dump(st, open(STATUS_FILE + ".tmp", "w")); os.replace(STATUS_FILE + ".tmp", STATUS_FILE)
         except Exception:
