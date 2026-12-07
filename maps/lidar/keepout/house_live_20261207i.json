@@ -5,10 +5,67 @@
   "zones": [
     {
       "name": "glass_door_lower_left",
-      "why": "Lidar sees out through the glass door at the bottom-left end of the central hallway; the corridor/rays beyond it are not real floor.",
-      "door": [[1.95, -4.95], [2.80, -5.18]],
-      "poly": [[2.80, -5.18], [1.95, -4.95], [1.95, -4.55], [-6.30, -4.55], [-6.30, -16.0],
-               [3.40, -16.0], [3.40, -7.95], [3.15, -7.50], [3.10, -6.00]]
+      "why": "Glass door along the diagonal at the bottom-left end of the central hallway (Cain, 2026-12-07); lidar sees through it, so the corridor and rays beyond are not real floor.",
+      "door": [
+        [
+          2.0,
+          -3.9
+        ],
+        [
+          2.6,
+          -4.7
+        ],
+        [
+          2.85,
+          -5.18
+        ]
+      ],
+      "poly": [
+        [
+          2.85,
+          -5.18
+        ],
+        [
+          2.6,
+          -4.7
+        ],
+        [
+          2.0,
+          -3.9
+        ],
+        [
+          1.95,
+          -3.95
+        ],
+        [
+          1.95,
+          -4.55
+        ],
+        [
+          -6.3,
+          -4.55
+        ],
+        [
+          -6.3,
+          -16.0
+        ],
+        [
+          3.4,
+          -16.0
+        ],
+        [
+          3.4,
+          -7.95
+        ],
+        [
+          3.15,
+          -7.5
+        ],
+        [
+          3.1,
+          -6.0
+        ]
+      ]
     }
   ]
 }
