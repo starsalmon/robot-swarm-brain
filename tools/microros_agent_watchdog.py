@@ -86,7 +86,8 @@ def load_config(path: Path) -> dict:
         "storm_min_reestablishes": 8,
         "storm_confirm_s": 45,
         "stale_xrce_s": 120,
-        "stale_confirm_s": 60,
+        "stale_confirm_s": 600,
+        "stale_spare_healthy": True,
         "ping_timeout_s": 1,
         "restart_cooldown_s": 900,
         "hub_check_interval_s": 21600,
@@ -339,6 +340,7 @@ class Watchdog:
             return None
         mapping = self.node_to_ip()
         stale_reasons = []
+        healthy = []
         for node, ip in mapping.items():
             if node not in nodes:
                 self.stale_since.pop(node, None)
@@ -349,6 +351,7 @@ class Watchdog:
             reachable = ping_ok(ip, int(self.cfg["ping_timeout_s"]))
             if reachable:
                 self.stale_since.pop(node, None)
+                healthy.append(node)
                 continue
             self.stale_since.setdefault(node, now)
             held = (now - self.stale_since[node]).total_seconds()
@@ -360,9 +363,21 @@ class Watchdog:
             )
         confirm = int(self.cfg["stale_confirm_s"])
         confirmed = [f"{reason} (held {held:.0f}s)" for held, reason in stale_reasons if held >= confirm]
-        if confirmed:
-            return "stale micro-ROS participants: " + "; ".join(confirmed)
-        return None
+        if not confirmed:
+            return None
+        if healthy and self.cfg.get("stale_spare_healthy", True):
+            # A board that is off or out of Wi-Fi range is not an agent fault. Every client shares this
+            # agent, so restarting it to tidy one leftover participant drops the live sessions of every
+            # healthy board (2026-12-07: Rover's drive board went out of range mid-run and the restart
+            # killed the ProS3 lidar session). Leave the leftover until no live board would be hit.
+            key = ",".join(sorted(n for n in mapping if n in self.stale_since))
+            if getattr(self, "_spared_key", None) != key:
+                self._spared_key = key
+                self.log.log("INFO", "stale participants left alone (live clients share the agent: "
+                             + ", ".join(sorted(healthy)) + "): " + "; ".join(confirmed))
+            return None
+        self._spared_key = None
+        return "stale micro-ROS participants: " + "; ".join(confirmed)
 
     def cooldown_ok(self, now: datetime) -> bool:
         if self.last_restart is None:

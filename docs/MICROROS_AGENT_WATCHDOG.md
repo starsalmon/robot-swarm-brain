@@ -27,9 +27,15 @@ Compare digests before upgrading; the watchdog only logs what Hub reports.
   holds for 45 s, restart the container.
 - **Stale participant:** if a configured micro-ROS node is advertised
   (`ros2 node list --no-daemon` inside `fleet-brain`) and its IP does not
-  answer ping for 60 s, restart the container. A healthy XRCE session does
-  not log per-message activity, so a quiet but reachable board is not
-  treated as stale.
+  answer ping for 10 minutes (`stale_confirm_s` 600), restart the container,
+  but **only when no other configured client is live** (`stale_spare_healthy`).
+  Every board shares this one agent, so a restart drops every live session; a
+  board that is off or out of Wi-Fi range is not an agent fault and is not worth
+  killing the healthy boards for (2026-12-07: Rover's drive board went out of
+  range mid-run and the restart took the ProS3 lidar down). The leftover
+  participant is logged once and cleared later, when no live board would be hit.
+  A healthy XRCE session does not log per-message activity, so a quiet but
+  reachable board is not treated as stale.
 - Cooldown: 15 minutes between restarts.
 - Logs to journald and `/data/swarm/logs/microros-agent-watchdog.log`.
 - Disable restarts without stopping the service:
