@@ -16,6 +16,7 @@ from tf2_ros import Buffer, TransformListener
 
 E = lambda k, d: type(d)(os.environ.get(k, d))
 WINDOW_S = E("WINDOW_S", 4.0); LIMIT_DEG = E("LIMIT_DEG", 25.0)
+PERSIST_S = E("PERSIST_S", 1.0)   # a real SLAM jump persists; a gyro burst arriving just ahead of the EKF TF does not
 D = E("SMOOTH_DIR", "/logs/smooth")
 TRIP_FILE = D + "/GUARD_TRIP"; STOP_FILE = D + "/STOP"; GOAL = D + "/goal.json"; LOG = D + "/guard.log"
 
@@ -28,7 +29,7 @@ class Guard(Node):
     def __init__(s):
         super().__init__("rover_map_guard")
         s.imu = None; s.t_imu = -1e9; s.hist = collections.deque(); s.slam_u = None; s.slam_prev = None
-        s.worst = 0.0; s.tripped = os.path.exists(TRIP_FILE)
+        s.bad_t = None; s.worst = 0.0; s.tripped = os.path.exists(TRIP_FILE)
         s.create_subscription(Imu, "/rover/imu/stamped", s.on_imu, qos_profile_sensor_data)
         s.tfb = Buffer(); TransformListener(s.tfb, s)
         s.create_timer(0.2, s.tick); s.create_timer(10.0, s.report)
@@ -58,7 +59,9 @@ class Guard(Node):
         _, s0, i0 = s.hist[0]; _, s1, i1 = s.hist[-1]
         err = math.degrees((s1 - s0) - (i1 - i0))
         s.worst = max(s.worst, abs(err))
-        if abs(err) > LIMIT_DEG and not s.tripped:
+        if abs(err) <= LIMIT_DEG: s.bad_t = None
+        elif s.bad_t is None: s.bad_t = now
+        if abs(err) > LIMIT_DEG and not s.tripped and now - s.bad_t >= PERSIST_S:
             s.tripped = True
             info = dict(t=time.strftime("%H:%M:%S"), err_deg=round(err, 1), slam_d=round(math.degrees(s1 - s0), 1),
                         imu_d=round(math.degrees(i1 - i0), 1), window_s=WINDOW_S,
