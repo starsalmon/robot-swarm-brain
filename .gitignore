@@ -14,3 +14,4 @@ mqtt_secrets.env
 captures/
 logs/
 *.log
+maps/lidar/_backup/
