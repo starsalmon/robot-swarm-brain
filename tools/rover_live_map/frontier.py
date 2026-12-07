@@ -1,7 +1,10 @@
 # frontier planner for d.py
-import json, subprocess, io, math, collections
+import json, subprocess, io, math, collections, os, sys
 import numpy as np
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import keepout
 BL = "/tmp/gb_blacklist.json"
+KO = os.environ.get("KEEPOUT", "/tmp/keepout.json")   # no-go zones (map frame); missing file = none
 def load():
     a = np.load("/tmp/map.npy"); meta = json.load(open("/tmp/map_meta.json"))
     return a, meta
@@ -14,7 +17,8 @@ def dilate(m, r):
     return out
 def plan(px, py, min_d=1.0, infl=5):
     a, M = load(); res = M["res"]; H, W = a.shape
-    occ = a > 50; unk = a < 0; free = (a >= 0) & (a <= 25)
+    ko = keepout.mask(keepout.load(KO), a.shape, M["ox"], M["oy"], res)
+    occ = (a > 50) | ko; unk = (a < 0) & ~ko; free = (a >= 0) & (a <= 25) & ~ko   # keep-out = wall, never a frontier
     bad = dilate(occ, infl)
     pas = free & ~bad
     cx, cy = int((px - M["ox"]) / res), int((py - M["oy"]) / res)

@@ -1,0 +1,14 @@
+{
+  "frame": "map",
+  "base_map": "house_live_20261207i",
+  "note": "No-go zones in the map frame of base map house_live_20261207i (valid when SLAM continues from its posegraph). The SLAM map itself is never edited; planners treat these polygons as walls.",
+  "zones": [
+    {
+      "name": "glass_door_lower_left",
+      "why": "Lidar sees out through the glass door at the bottom-left end of the central hallway; the corridor/rays beyond it are not real floor.",
+      "door": [[1.95, -4.95], [2.80, -5.18]],
+      "poly": [[2.80, -5.18], [1.95, -4.95], [1.95, -4.55], [-6.30, -4.55], [-6.30, -16.0],
+               [3.40, -16.0], [3.40, -7.95], [3.15, -7.50], [3.10, -6.00]]
+    }
+  ]
+}

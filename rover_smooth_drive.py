@@ -10,7 +10,7 @@ bump/stall => stop; a lidar gap > COAST_S coasts slowly, > STALE_S stops. Never 
 GOAL_FILE JSON: {"mode":"wps","wps":[[x,y],...]} | {"mode":"heading","yaw":deg} | {"mode":"gap"} | {"mode":"stop"}
   optional "v" (cruise m/s). Status -> STATUS_FILE at 4 Hz.
 """
-import json, math, os, time
+import json, math, os, sys, time
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
@@ -18,6 +18,8 @@ from geometry_msgs.msg import Twist
 from sensor_msgs.msg import Imu, LaserScan
 from std_msgs.msg import Bool, Float32, Float32MultiArray
 from tf2_ros import Buffer, TransformListener
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "tools", "rover_live_map"))
+import keepout
 
 E = lambda k, d: type(d)(os.environ.get(k, d))
 GOAL_FILE = E("GOAL_FILE", "/logs/smooth/goal.json")
@@ -39,6 +41,7 @@ SPIN_ON_S = E("SPIN_ON_S", 0.35); SPIN_OFF_S = E("SPIN_OFF_S", 0.8)   # dead-end
 COAST_S = E("COAST_S", 0.35); STALE_S = E("STALE_S", 1.0)
 NOSE = 0.12; HALF_W = 0.17; SELF_M = 0.12
 WP_TOL = 0.35
+KEEPOUT_FILE = E("KEEPOUT_FILE", "")   # no-go zones in the map frame (virtual walls); "" = none
 
 
 def wrap(a):
@@ -65,6 +68,8 @@ class Smooth(Node):
         s.pcmd = s.create_publisher(Twist, "/cmd_vel", 10)
         s.pses = s.create_publisher(Bool, "/rover/session", 10)
         s.tfb = Buffer(); TransformListener(s.tfb, s)
+        s.ko = keepout.Grid(keepout.load(KEEPOUT_FILE))
+        if s.ko.m is not None: s.get_logger().info(f"keep-out: {len(s.ko.polys)} zone(s) from {KEEPOUT_FILE}")
         os.makedirs(os.path.dirname(STATUS_FILE), exist_ok=True)
         s.create_timer(0.05, s.step); s.create_timer(0.25, s.status)
         s.get_logger().info("rover_smooth_drive up")
@@ -165,11 +170,14 @@ class Smooth(Node):
         elif mode in ("wps", "heading") and (p is None or getattr(s, "pose_age", 0.0) > 2.0): why = "stop: no map pose (slam?)"
         else:
             pts = s.pts(); want = s.want_rel(p)
-            ahead = s.ray(0.0, pts); l8 = s.l8()
+            # keep-out zones are virtual walls (lidar sees straight through glass); skipped if already inside one so it can leave
+            ko = s.ko.m is not None and p is not None and not s.ko.hit(p[0], p[1])
+            ray = (lambda h: min(s.ray(h, pts), s.ko.ray(p[0], p[1], p[2] + h, HALF_W, NOSE))) if ko else (lambda h: s.ray(h, pts))
+            ahead = ray(0.0); l8 = s.l8()
             # follow-the-gap with goal bias + hysteresis
             best = None
             for k in range(-12, 13):
-                d = math.radians(5 * k); cl = s.ray(d, pts)
+                d = math.radians(5 * k); cl = ray(d)
                 bias = 0.0 if want is None else abs(wrap(d - want))
                 sc = min(cl, 1.6) - 0.55 * bias - 0.25 * abs(d - s.d_prev) - (0.1 * abs(d) if want is None else 0)
                 if cl < 0.30: sc -= 5
@@ -185,8 +193,8 @@ class Smooth(Node):
                 s.v = 0.0
                 if s.blocked_since is None: s.blocked_since = now
                 if now - s.blocked_since > 1.5:
-                    left = max(s.ray(math.radians(a), pts) for a in (45, 60, 75, 90))
-                    right = max(s.ray(math.radians(-a), pts) for a in (45, 60, 75, 90))
+                    left = max(ray(math.radians(a)) for a in (45, 60, 75, 90))
+                    right = max(ray(math.radians(-a)) for a in (45, 60, 75, 90))
                     s.spin = 1.0 if left >= right else -1.0; s.spin_t = now; s.blocked_since = None
             elif cl < 0.30 and ahead < 0.45:
                 why = "no gap"; s.blocked_since = s.blocked_since or now
