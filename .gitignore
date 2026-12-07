@@ -16,3 +16,4 @@ logs/
 *.log
 maps/lidar/_backup/
 maps/lidar/keepout/_active.json
+maps/lidar/keepout/_fresh_active.json

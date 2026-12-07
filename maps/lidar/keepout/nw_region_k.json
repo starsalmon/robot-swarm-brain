@@ -1,0 +1,9 @@
+{
+ "frame": "map",
+ "base_map": "house_live_20261207k",
+ "note": "Fence for a local north-west remap (k frame): keep Rover in x < 4.0, y > -1.5 (NW rooms, far west, hall and centre-west for overlap).",
+ "zones": [
+  {"name": "nw_fence_east", "why": "stay out of the east half during a NW remap", "poly": [[4.0, -40], [40, -40], [40, 40], [4.0, 40]]},
+  {"name": "nw_fence_south", "why": "stay out of the south half during a NW remap", "poly": [[-40, -40], [4.0, -40], [4.0, -1.5], [-40, -1.5]]}
+ ]
+}

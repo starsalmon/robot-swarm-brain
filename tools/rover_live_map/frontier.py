@@ -47,6 +47,32 @@ def plan(px, py, min_d=1.0, infl=5):
     wps = [path[i] for i in range(12, len(path), 12)]
     if not wps or wps[-1] != path[-1]: wps.append(path[-1])
     return [(M["ox"] + (x + .5) * res, M["oy"] + (y + .5) * res) for y, x in wps], len(path) * res
+def plan_to(px, py, tx, ty, infl=5):
+    """BFS path from the rover to the passable cell nearest (tx, ty); None if unreachable."""
+    a, M = load(); res = M["res"]; H, W = a.shape
+    ko = keepout.mask(keepout.load(KO), a.shape, M["ox"], M["oy"], res)
+    occ = (a > 50) | ko; free = (a >= 0) & (a <= 25) & ~ko
+    pas = free & ~dilate(occ, infl)
+    cx, cy = int((px - M["ox"]) / res), int((py - M["oy"]) / res)
+    yy, xx = np.ogrid[:H, :W]; pas = pas | (((xx - cx) ** 2 + (yy - cy) ** 2 <= 100) & free)
+    gx, gy = (tx - M["ox"]) / res, (ty - M["oy"]) / res
+    dist = np.full(a.shape, -1, np.int32); par = {}
+    q = collections.deque([(cy, cx)]); dist[cy, cx] = 0; best = (cy, cx); bd = (cx - gx) ** 2 + (cy - gy) ** 2
+    while q:
+        y, x = q.popleft()
+        d = (x - gx) ** 2 + (y - gy) ** 2
+        if d < bd: bd = d; best = (y, x)
+        for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)):
+            ny, nx = y + dy, x + dx
+            if 0 <= ny < H and 0 <= nx < W and dist[ny, nx] < 0 and pas[ny, nx]:
+                dist[ny, nx] = dist[y, x] + 1; par[(ny, nx)] = (y, x); q.append((ny, nx))
+    if best == (cy, cx): return None
+    path = [best]
+    while path[-1] != (cy, cx): path.append(par[path[-1]])
+    path.reverse()
+    wps = [path[i] for i in range(12, len(path), 12)]
+    if not wps or wps[-1] != path[-1]: wps.append(path[-1])
+    return [(M["ox"] + (x + .5) * res, M["oy"] + (y + .5) * res) for y, x in wps], len(path) * res
 def blacklist(x, y):
     try: bl = json.load(open(BL))
     except Exception: bl = []
@@ -55,5 +81,6 @@ def blacklist(x, y):
 if __name__ == "__main__":
     import sys
     if sys.argv[1] == "bl": blacklist(float(sys.argv[2]), float(sys.argv[3])); print("{}")
+    elif sys.argv[1] == "to": print(json.dumps(plan_to(*map(float, sys.argv[2:6]))))   # to PX PY TX TY
     else:
         r = plan(float(sys.argv[1]), float(sys.argv[2]), infl=int(sys.argv[3]) if len(sys.argv) > 3 else 5); print(json.dumps(r))

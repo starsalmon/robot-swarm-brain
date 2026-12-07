@@ -2,6 +2,8 @@
 """Live steering for rover_smooth_drive: keeps the rover rolling toward the nearest reachable frontier.
 Writes /data/swarm/logs/smooth/goal.json (waypoints in map frame) without ever stopping the controller between goals.
 usage: steer.py MINUTES   (writes {"mode":"stop"} at the end; touch /data/swarm/logs/smooth/STOP to end early)
+GOTO="X,Y": drive to that map point instead of exploring (re-planned every 20 s), then stop and exit. Gives up after
+3 stalls of 25 s. Obstacle and keep-out checks stay in rover_smooth_drive as usual.
 """
 import json, math, os, subprocess, sys, time
 G = "/data/swarm/logs/smooth/goal.json"; S = "/data/swarm/logs/smooth/status.json"; STOPF = "/data/swarm/logs/smooth/STOP"
@@ -15,7 +17,28 @@ def status():
     except Exception: return {}
 end = time.time() + 60 * float(sys.argv[1]) if len(sys.argv) > 1 else time.time() + 2700
 goal = None; t_goal = 0; best_d = 9e9; t_best = 0; t_gap = 0
+GOTO = os.environ.get("GOTO", "")
+def goto(tx, ty):
+    best = 9e9; t_b = time.time(); stalls = 0; t_plan = 0
+    while time.time() < end and not os.path.exists(STOPF):
+        time.sleep(1.0)
+        try: p = mp()
+        except Exception as e: log("no pose", e); continue
+        d = math.hypot(tx - p["x"], ty - p["y"]); now = time.time()
+        if d < 0.6: log(f"goto {tx:.2f},{ty:.2f} reached ({d:.2f} m) pose {p['x']:.2f},{p['y']:.2f}"); return True
+        if d < best - 0.25: best = d; t_b = now
+        if now - t_b > 25:
+            stalls += 1; t_b = now; best = d; t_plan = 0; log(f"goto stall {stalls} at {d:.1f} m ({status().get('why')})")
+            if stalls >= 3: log("goto: giving up"); return False
+        if now - t_plan < 20: continue
+        r = json.loads(sh("python3", "/tmp/frontier.py", "to", str(p["x"]), str(p["y"]), str(tx), str(ty)))
+        if r is None: log("goto: no path"); return False
+        put({"mode": "wps", "wps": r[0], "v": CRUISE}); t_plan = now
+        log(f"goto {tx:.2f},{ty:.2f} path {r[1]:.1f} m | pose {p['x']:.2f},{p['y']:.2f}")
+    return False
 try:
+    if GOTO:
+        goto(*map(float, GOTO.split(","))); end = 0
     while time.time() < end and not os.path.exists(STOPF):
         time.sleep(1.0)
         try: p = mp()
