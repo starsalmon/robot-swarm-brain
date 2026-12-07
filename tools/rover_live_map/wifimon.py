@@ -9,7 +9,7 @@ from std_msgs.msg import String
 rclpy.init(); n = Node("gb_wifimon"); S = {"d": {}, "imu": [], "last": None, "gap": 0.0}
 KEYS = ("bssid", "ch", "rssi", "miss", "scans", "wdisc", "roams", "lost")
 def ondiag(m):
-    S["d"] = {k: v for k, v in re.findall(r"(\w+)=(\S+)", m.data) if k in KEYS}; S["diag_t"] = time.monotonic()
+    S["d"].update({k: v for k, v in re.findall(r"(\w+)=(\S+)", m.data) if k in KEYS}); S["diag_t"] = time.monotonic()  # merge part=h / part=d
 def onimu(m):
     t = time.monotonic()
     if t - S["diag_t"] > 5:   # micro-ROS publisher (re)created after us (agent restart / board reboot) can leave us unmatched: resubscribe

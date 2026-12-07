@@ -117,7 +117,8 @@ class RoverOdom(Node):
     def on_diag(self, m):
         g = DIAG_RE.search(m.data)
         mm = MAN_RE.search(m.data)
-        self.ps4_man = bool(mm and mm.group(1) == "1")
+        if g or mm:   # drive_diag is two lines (part=h health, part=d drive); only part=d carries tgt/cur/ps4_man
+            self.ps4_man = bool(mm and mm.group(1) == "1")
         if not g:
             return
         self.diag_n += 1
