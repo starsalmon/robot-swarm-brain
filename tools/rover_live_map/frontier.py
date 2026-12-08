@@ -29,16 +29,26 @@ def plan(px, py, min_d=1.0, infl=5):
     except Exception: bl = []
     dist = np.full(a.shape, -1, np.int32); par = {}
     q = collections.deque([(cy, cx)]); dist[cy, cx] = 0; best = None
-    # PREFER="x0 x1 y0 y1" (live map frame): among reachable frontiers, take the one nearest the middle of that box
+    # PREFER="x0 x1 y0 y1" box or "x1 y1 x2 y2 ..." polygon (live map frame): among reachable frontiers, take the one nearest the middle of that box
     # (e.g. the far-west rooms); with none left inside the box, fall back to the nearest frontier.
     pref = os.environ.get("PREFER", "")
     if pref:
-        x0, x1, y0, y1 = map(float, pref.split()); pcx, pcy = (x0 + x1) / 2, (y0 + y1) / 2
+        pv = [float(v) for v in pref.split()]
+        if len(pv) == 4:   # axis-aligned box x0 x1 y0 y1
+            PP = [(pv[0], pv[2]), (pv[1], pv[2]), (pv[1], pv[3]), (pv[0], pv[3])]
+        else:              # polygon x1 y1 x2 y2 ... (e.g. a reference box rotated into the live frame)
+            PP = list(zip(pv[0::2], pv[1::2]))
+        pcx = sum(q[0] for q in PP) / len(PP); pcy = sum(q[1] for q in PP) / len(PP)
+        def in_pref(x, y):
+            c_ = False
+            for (x1, y1), (x2, y2) in zip(PP, PP[1:] + PP[:1]):
+                if (y1 > y) != (y2 > y) and x < (x2 - x1) * (y - y1) / (y2 - y1) + x1: c_ = not c_
+            return c_
         while q:
             y, x = q.popleft()
             if fr[y, x] and dist[y, x] * res >= min_d:
                 wx, wy = M["ox"] + (x + .5) * res, M["oy"] + (y + .5) * res
-                if x0 <= wx <= x1 and y0 <= wy <= y1 and all(math.hypot(wx - b[0], wy - b[1]) > 0.8 for b in bl):
+                if in_pref(wx, wy) and all(math.hypot(wx - b[0], wy - b[1]) > 0.8 for b in bl):
                     n = fr[max(0, y - 8):y + 9, max(0, x - 8):x + 9].sum()
                     if n >= 10:
                         dd = math.hypot(wx - pcx, wy - pcy)

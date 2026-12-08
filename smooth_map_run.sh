@@ -109,8 +109,9 @@ al = json.load(open(sys.argv[1])); r = al["ref_pose"]; f = al["fresh_pose"]
 d = math.radians(f[2] - r[2]); c, s = math.cos(d), math.sin(d)
 x0, x1, y0, y1 = map(float, sys.argv[2].split())
 pts = [(c * (x - r[0]) - s * (y - r[1]) + f[0], s * (x - r[0]) + c * (y - r[1]) + f[1]) for x in (x0, x1) for y in (y0, y1)]
-xs = [p[0] for p in pts]; ys = [p[1] for p in pts]
-print(f"{min(xs):.2f} {max(xs):.2f} {min(ys):.2f} {max(ys):.2f}")
+order = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]   # polygon, keeps a rotated box exact
+pts = [(c * (x - r[0]) - s * (y - r[1]) + f[0], s * (x - r[0]) + c * (y - r[1]) + f[1]) for x, y in order]
+print(" ".join(f"{v:.2f}" for p in pts for v in p))
 PY
 )
   echo "prefer box (live frame): $PREFER (ref $PREFER_REF)"
