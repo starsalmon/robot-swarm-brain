@@ -54,6 +54,10 @@ PY
   KEEPOUT=maps/lidar/keepout/_active.json
 fi
 KEEPOUT_FILE=${KEEPOUT:+/opt/fleet/$KEEPOUT} $R/smooth_start.sh
+# SLAM_RES=0.025 (optional): finer slam_toolbox map grid for this run. maps/lidar/start_lidar_slam.sh reads
+# maps/lidar/slam_resolution.txt at container start. Unset = 0.05 m (0.05 is written to the file).
+if [ -n "${SLAM_RES:-}" ] && [ "$SLAM_RES" != 0.05 ]; then echo "$SLAM_RES" > $L/slam_resolution.txt; echo "slam grid: $SLAM_RES m"
+else echo 0.05 > $L/slam_resolution.txt; fi
 docker restart rover-lidar-slam >/dev/null; sleep 15
 ros() { docker exec rover-lidar-slam bash -lc "source /opt/ros/jazzy/setup.bash; $1"; }
 if [ -n "$BASE" ]; then

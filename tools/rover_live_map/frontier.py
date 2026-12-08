@@ -8,6 +8,9 @@ KO = os.environ.get("KEEPOUT", "/tmp/keepout.json")   # no-go zones (map frame);
 def load():
     a = np.load("/tmp/map.npy"); meta = json.load(open("/tmp/map_meta.json"))
     return a, meta
+def scale_cells(n, res):
+    """Inflation radii are in cells of the 0.05 m grid; keep the same metres on a finer grid (e.g. 0.025 m)."""
+    return max(1, int(round(n * 0.05 / res)))
 def dilate(m, r):
     out = m.copy()
     for dy in range(-r, r + 1):
@@ -19,10 +22,11 @@ def plan(px, py, min_d=1.0, infl=5):
     a, M = load(); res = M["res"]; H, W = a.shape
     ko = keepout.mask(keepout.load(KO), a.shape, M["ox"], M["oy"], res)
     occ = (a > 50) | ko; unk = (a < 0) & ~ko; free = (a >= 0) & (a <= 25) & ~ko   # keep-out = wall, never a frontier
+    infl = scale_cells(infl, res)
     bad = dilate(occ, infl)
     pas = free & ~bad
     cx, cy = int((px - M["ox"]) / res), int((py - M["oy"]) / res)
-    yy, xx = np.ogrid[:H, :W]; near = (xx - cx) ** 2 + (yy - cy) ** 2 <= 100
+    yy, xx = np.ogrid[:H, :W]; near = (xx - cx) ** 2 + (yy - cy) ** 2 <= scale_cells(10, res) ** 2
     pas = pas | (near & free)
     fr = free & ~bad & (np.roll(unk, 1, 0) | np.roll(unk, -1, 0) | np.roll(unk, 1, 1) | np.roll(unk, -1, 1))
     try: bl = json.load(open(BL))
@@ -49,8 +53,8 @@ def plan(px, py, min_d=1.0, infl=5):
             if fr[y, x] and dist[y, x] * res >= min_d:
                 wx, wy = M["ox"] + (x + .5) * res, M["oy"] + (y + .5) * res
                 if in_pref(wx, wy) and all(math.hypot(wx - b[0], wy - b[1]) > 0.8 for b in bl):
-                    n = fr[max(0, y - 8):y + 9, max(0, x - 8):x + 9].sum()
-                    if n >= 10:
+                    n = fr[max(0, y - scale_cells(8, res)):y + scale_cells(8, res) + 1, max(0, x - scale_cells(8, res)):x + scale_cells(8, res) + 1].sum()
+                    if n >= scale_cells(10, res):
                         dd = math.hypot(wx - pcx, wy - pcy)
                         if best is None or dd < best[0]: best = (dd, y, x)
             for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)):
@@ -66,8 +70,8 @@ def plan(px, py, min_d=1.0, infl=5):
         if fr[y, x] and dist[y, x] * res >= min_d:
             wx, wy = M["ox"] + (x + .5) * res, M["oy"] + (y + .5) * res
             if all(math.hypot(wx - b[0], wy - b[1]) > 0.8 for b in bl):
-                n = fr[max(0, y - 8):y + 9, max(0, x - 8):x + 9].sum()
-                if n >= 10: best = (y, x); break
+                n = fr[max(0, y - scale_cells(8, res)):y + scale_cells(8, res) + 1, max(0, x - scale_cells(8, res)):x + scale_cells(8, res) + 1].sum()
+                if n >= scale_cells(10, res): best = (y, x); break
         for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)):
             ny, nx = y + dy, x + dx
             if 0 <= ny < H and 0 <= nx < W and dist[ny, nx] < 0 and pas[ny, nx]:
@@ -76,7 +80,7 @@ def plan(px, py, min_d=1.0, infl=5):
     path = [best]
     while path[-1] != (cy, cx): path.append(par[path[-1]])
     path.reverse()
-    wps = [path[i] for i in range(12, len(path), 12)]
+    wps = [path[i] for i in range(scale_cells(12, res), len(path), scale_cells(12, res))]
     if not wps or wps[-1] != path[-1]: wps.append(path[-1])
     return [(M["ox"] + (x + .5) * res, M["oy"] + (y + .5) * res) for y, x in wps], len(path) * res
 def plan_to(px, py, tx, ty, infl=5):
@@ -84,9 +88,10 @@ def plan_to(px, py, tx, ty, infl=5):
     a, M = load(); res = M["res"]; H, W = a.shape
     ko = keepout.mask(keepout.load(KO), a.shape, M["ox"], M["oy"], res)
     occ = (a > 50) | ko; free = (a >= 0) & (a <= 25) & ~ko
+    infl = scale_cells(infl, res)
     pas = free & ~dilate(occ, infl)
     cx, cy = int((px - M["ox"]) / res), int((py - M["oy"]) / res)
-    yy, xx = np.ogrid[:H, :W]; pas = pas | (((xx - cx) ** 2 + (yy - cy) ** 2 <= 100) & free)
+    yy, xx = np.ogrid[:H, :W]; pas = pas | (((xx - cx) ** 2 + (yy - cy) ** 2 <= scale_cells(10, res) ** 2) & free)
     gx, gy = (tx - M["ox"]) / res, (ty - M["oy"]) / res
     dist = np.full(a.shape, -1, np.int32); par = {}
     q = collections.deque([(cy, cx)]); dist[cy, cx] = 0; best = (cy, cx); bd = (cx - gx) ** 2 + (cy - gy) ** 2
@@ -102,7 +107,7 @@ def plan_to(px, py, tx, ty, infl=5):
     path = [best]
     while path[-1] != (cy, cx): path.append(par[path[-1]])
     path.reverse()
-    wps = [path[i] for i in range(12, len(path), 12)]
+    wps = [path[i] for i in range(scale_cells(12, res), len(path), scale_cells(12, res))]
     if not wps or wps[-1] != path[-1]: wps.append(path[-1])
     return [(M["ox"] + (x + .5) * res, M["oy"] + (y + .5) * res) for y, x in wps], len(path) * res
 def blacklist(x, y):
