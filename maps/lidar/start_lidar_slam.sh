@@ -16,6 +16,15 @@ ros2 run tf2_ros static_transform_publisher \
   --roll 0 --pitch 0 --yaw 0.0 \
   --frame-id base_link --child-frame-id lidar_link &
 python3 /maps/lidar/scan_stamp.py &
+# Map grid resolution: SLAM_RESOLUTION env, else maps/lidar/slam_resolution.txt, else the 0.05 m in the params file.
+# e.g. 0.025 for a finer grid. The params file itself is not edited; a copy with the resolution replaced is used.
+RES=${SLAM_RESOLUTION:-$(cat /maps/lidar/slam_resolution.txt 2>/dev/null | tr -d ' \n')}
+PARAMS=/maps/lidar/mapper_params_online_async.yaml
+if [ -n "$RES" ] && [ "$RES" != 0.05 ]; then
+  PARAMS=/tmp/mapper_params_res.yaml
+  sed -E "s/^([[:space:]]+resolution:[[:space:]]*)[0-9.]+/\1$RES/" /maps/lidar/mapper_params_online_async.yaml > $PARAMS
+  echo "slam map resolution: $RES m"
+fi
 exec ros2 launch slam_toolbox online_async_launch.py \
-  slam_params_file:=/maps/lidar/mapper_params_online_async.yaml \
+  slam_params_file:=$PARAMS \
   use_sim_time:=false
