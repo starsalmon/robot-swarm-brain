@@ -2,13 +2,14 @@
 """Live steering for rover_smooth_drive: keeps the rover rolling toward the nearest reachable frontier.
 Writes /data/swarm/logs/smooth/goal.json (waypoints in map frame) without ever stopping the controller between goals.
 usage: steer.py MINUTES   (writes {"mode":"stop"} at the end; touch /data/swarm/logs/smooth/STOP to end early)
-GOTO="X,Y": drive to that map point instead of exploring (re-planned every 20 s), then stop and exit. Gives up after
+GOTO="X,Y": drive to that map point instead of exploring (re-planned every 20 s), then stop and exit (THEN_EXPLORE=1: explore after).
+PREFER="region" + PREFER_ONLY=1: explore only frontiers inside the region; end the run when none are left (3 checks). Gives up after
 3 stalls of 25 s. Obstacle and keep-out checks stay in rover_smooth_drive as usual.
 """
 import json, math, os, subprocess, sys, time
 G = "/data/swarm/logs/smooth/goal.json"; S = "/data/swarm/logs/smooth/status.json"; STOPF = "/data/swarm/logs/smooth/STOP"
 CRUISE = float(os.environ.get("CRUISE", "0.13"))
-def sh(*a): return subprocess.check_output(["docker", "exec", "-e", "PREFER=" + os.environ.get("PREFER", ""), "rover-lidar-slam"] + list(a), timeout=30)
+def sh(*a): return subprocess.check_output(["docker", "exec", "-e", "PREFER=" + os.environ.get("PREFER", ""), "-e", "PREFER_ONLY=" + os.environ.get("PREFER_ONLY", ""), "rover-lidar-slam"] + list(a), timeout=30)
 def mp(): return json.loads(sh("cat", "/tmp/mpose.json"))
 def put(g): json.dump(g, open(G + ".tmp", "w")); os.replace(G + ".tmp", G)
 def log(*a): print(time.strftime("%H:%M:%S"), *a, flush=True)
@@ -18,6 +19,8 @@ def status():
 end = time.time() + 60 * float(sys.argv[1]) if len(sys.argv) > 1 else time.time() + 2700
 goal = None; t_goal = 0; best_d = 9e9; t_best = 0; t_gap = 0
 GOTO = os.environ.get("GOTO", "")
+PREFER_ONLY = os.environ.get("PREFER_ONLY", "") == "1"   # with PREFER: frontiers only inside the region; end when none left
+n_done = 0
 def goto(tx, ty):
     best = 9e9; t_b = time.time(); stalls = 0; t_plan = 0
     while time.time() < end and not os.path.exists(STOPF):
@@ -38,7 +41,8 @@ def goto(tx, ty):
     return False
 try:
     if GOTO:
-        goto(*map(float, GOTO.split(","))); end = 0
+        ok = goto(*map(float, GOTO.split(",")))
+        if not (ok and os.environ.get("THEN_EXPLORE")): end = 0   # THEN_EXPLORE=1: keep exploring after reaching GOTO
     while time.time() < end and not os.path.exists(STOPF):
         time.sleep(1.0)
         try: p = mp()
@@ -59,9 +63,13 @@ try:
         if t_gap and now - t_gap < 15: continue
         r = json.loads(sh("python3", "/tmp/frontier.py", str(p["x"]), str(p["y"])))
         if r is None: r = json.loads(sh("python3", "/tmp/frontier.py", str(p["x"]), str(p["y"]), "3"))   # tight spot: thinner inflation
+        if r is None and PREFER_ONLY:
+            n_done += 1; log(f"no frontier in the preferred region ({n_done}/3)")
+            if n_done >= 3: log("preferred region done: ending run"); break
+            put({"mode": "stop"}); t_gap = now; goal = None; continue
         if r is None:
             log("no frontier: gap-follow 15 s"); put({"mode": "gap", "v": CRUISE}); t_gap = now; goal = None; continue
-        wps, L = r; t_gap = 0
+        wps, L = r; t_gap = 0; n_done = 0
         new = tuple(wps[-1])
         if goal is None or math.hypot(new[0] - goal[0], new[1] - goal[1]) > 0.5:
             best_d = 9e9; t_best = now

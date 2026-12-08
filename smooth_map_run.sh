@@ -116,5 +116,17 @@ PY
 )
   echo "prefer box (live frame): $PREFER (ref $PREFER_REF)"
 fi
+# GOTO_REF="X,Y" (reference-map frame): drive there first (moved into the live frame), then explore (THEN_EXPLORE=1).
+if [ -n "${GOTO_REF:-}" ] && [ -f "$S/align_$NAME.json" ]; then
+  GOTO=$(python3 - "$S/align_$NAME.json" "$GOTO_REF" <<'PY'
+import json, math, sys
+al = json.load(open(sys.argv[1])); r = al["ref_pose"]; f = al["fresh_pose"]
+d = math.radians(f[2] - r[2]); c, s = math.cos(d), math.sin(d)
+x, y = map(float, sys.argv[2].split(","))
+print(f"{c * (x - r[0]) - s * (y - r[1]) + f[0]:.2f},{s * (x - r[0]) + c * (y - r[1]) + f[1]:.2f}")
+PY
+); export GOTO THEN_EXPLORE=1; echo "goto first (live frame): $GOTO (ref $GOTO_REF)"
+fi
+export PREFER_ONLY=${PREFER_ONLY:-}
 PREFER=${PREFER:-} CRUISE=${CRUISE:-0.10} nohup python3 $R/tools/rover_live_map/steer.py $MIN > $S/steer_${NAME}.log 2>&1 &
 echo "run $NAME started: steer ${MIN} min, guard + bag + autosave on"
