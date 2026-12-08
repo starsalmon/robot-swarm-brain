@@ -8,7 +8,7 @@ GOTO="X,Y": drive to that map point instead of exploring (re-planned every 20 s)
 import json, math, os, subprocess, sys, time
 G = "/data/swarm/logs/smooth/goal.json"; S = "/data/swarm/logs/smooth/status.json"; STOPF = "/data/swarm/logs/smooth/STOP"
 CRUISE = float(os.environ.get("CRUISE", "0.13"))
-def sh(*a): return subprocess.check_output(["docker", "exec", "rover-lidar-slam"] + list(a), timeout=30)
+def sh(*a): return subprocess.check_output(["docker", "exec", "-e", "PREFER=" + os.environ.get("PREFER", ""), "rover-lidar-slam"] + list(a), timeout=30)
 def mp(): return json.loads(sh("cat", "/tmp/mpose.json"))
 def put(g): json.dump(g, open(G + ".tmp", "w")); os.replace(G + ".tmp", G)
 def log(*a): print(time.strftime("%H:%M:%S"), *a, flush=True)

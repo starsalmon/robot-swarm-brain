@@ -20,7 +20,22 @@ NAME=${1:?name}; MIN=${2:-40}
 R=/data/swarm/robot-swarm-brain; L=$R/maps/lidar; S=/data/swarm/logs/smooth
 mkdir -p $S /data/swarm/logs/bags; rm -f $S/STOP $S/GUARD_TRIP
 echo "=== $(date) smooth_map_run $NAME ${MIN}min" >> $L/manual_map.log
-BASE=${BASE:-}; [ -n "$BASE" ] && [ -z "${KEEPOUT:-}" ] && [ -f "$L/keepout/$BASE.json" ] && KEEPOUT=maps/lidar/keepout/$BASE.json
+# Active map: maps/lidar/active_map.txt (occupancy grid in the k frame). BASE defaults to it; BASE=fresh forces a fresh map with no reference.
+ACTIVE=$(cat $L/active_map.txt 2>/dev/null | tr -d ' \n'); BASE=${BASE:-$ACTIVE}; [ "$BASE" = fresh ] && BASE=
+[ -n "$BASE" ] && [ -z "${KEEPOUT:-}" ] && [ -f "$L/keepout/$BASE.json" ] && KEEPOUT=maps/lidar/keepout/$BASE.json
+# A BASE without a posegraph (e.g. a patched occupancy grid) is never continued: the run starts a fresh SLAM session and
+# aligns it to the BASE image. Rover's pose is scan-matched on the BASE image (REF_POSE) and read in the fresh frame (mpose),
+# and the BASE keep-outs are moved into the fresh frame. The fresh->BASE transform is saved to $S/align_NAME.json.
+if [ -n "$BASE" ] && [ ! -f "$L/$BASE.posegraph" ]; then
+  [ -f "$L/$BASE.pgm" ] || { echo "no $L/$BASE.pgm"; exit 1; }
+  docker cp $R/tools/rover_live_map/scanmatch.py rover-lidar-slam:/tmp/scanmatch.py
+  M=$(docker exec rover-lidar-slam bash -lc "source /opt/ros/jazzy/setup.bash; python3 /tmp/scanmatch.py /maps/lidar/$BASE ${START_POSE:---global}" | tail -1); echo "ref match on $BASE: $M"
+  read MX MY MYAW MSC <<< "$(echo "$M" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["x"], d["y"], d["yaw_deg"], d["score"])')"
+  python3 -c "import sys; sys.exit(0 if float('${MSC:-0}') >= float('${MATCH_MIN:-0.8}') else 1)" || { echo "scan match on $BASE too weak (${MSC:-none}); not driving"; exit 1; }
+  REF_MAP=$BASE; REF_POSE="$MX $MY $MYAW"; REF_KEEPOUT=${REF_KEEPOUT:-${KEEPOUT:-}}; KEEPOUT=; BASE=
+  echo "fresh SLAM session aligned to $REF_MAP (no posegraph loaded); ref pose $REF_POSE score $MSC"
+fi
+[ -n "$BASE" ] && [ -z "${KEEPOUT:-}" ] && [ -f "$L/keepout/$BASE.json" ] && KEEPOUT=maps/lidar/keepout/$BASE.json
 KEEPOUT=${KEEPOUT:-}; [ -n "$KEEPOUT" ] && { [ -f "$R/$KEEPOUT" ] || { echo "no keep-out file $R/$KEEPOUT"; exit 1; }; }
 # Optional extra masks merged on top. FARWEST_KEEPOUT=1 adds maps/lidar/keepout/far_west_lock.json (x < -3.5): use it
 # only if the drive board is locked to the garage AP :3B again. Off by default (both APs allowed, u.FL antenna fitted).
@@ -60,6 +75,10 @@ docker cp $R/tools/rover_live_map/mpose.py rover-lidar-slam:/tmp/mpose.py
 if [ -z "$BASE" ] && [ -n "${REF_POSE:-}" ] && [ -n "${REF_KEEPOUT:-}" ]; then
   docker exec rover-lidar-slam rm -f /tmp/mpose.json; docker exec -d rover-lidar-slam bash -lc "source /opt/ros/jazzy/setup.bash; python3 /tmp/mpose.py"; sleep 8
   FP=$(docker exec rover-lidar-slam python3 -c "import json; d=json.load(open('/tmp/mpose.json')); print(d['x'], d['y'], d['yaw'])") || { echo "no fresh pose; not driving"; exit 1; }
+  [ -n "${REF_MAP:-}" ] && python3 -c "
+import json
+r=[float(v) for v in '$REF_POSE'.split()]; f=[float(v) for v in '$FP'.split()]
+json.dump({'ref_map':'$REF_MAP','ref_pose':r,'fresh_pose':f,'name':'$NAME'},open('$S/align_$NAME.json','w'))" && echo "alignment saved: $S/align_$NAME.json"
   echo "fresh pose: $FP (ref $REF_POSE)"; docker exec rover-lidar-slam pkill -f "python3 /tmp/mpose.py"
   KO=maps/lidar/keepout/_fresh_active.json
   (cd $R && python3 tools/rover_live_map/keepout_xform.py $KO "$REF_POSE" "$FP" $REF_KEEPOUT) || exit 1
@@ -81,5 +100,20 @@ docker run -d --name rover-guard --network host -e TZ=Australia/Melbourne -e ROS
 nohup bash -c "sleep 60; first=1; while true; do [ -z \$first ] && sleep 240; first=; [ -e $S/GUARD_TRIP ] && continue; cd $L && timeout 90 bash save_manual_map.sh ${NAME}_auto\$(date +%H%M) >/dev/null 2>&1 && echo \"\$(date +%T) autosave ${NAME}_auto\$(date +%H%M)\" >> $S/autosave.log; done" >/dev/null 2>&1 &
 echo $! > $S/autosave.pid
 sleep 5
-CRUISE=${CRUISE:-0.10} nohup python3 $R/tools/rover_live_map/steer.py $MIN > $S/steer_${NAME}.log 2>&1 &
+# PREFER_REF="x0 x1 y0 y1" (reference-map frame, e.g. the far-west rooms on the active map): moved into the live SLAM frame
+# for frontier.py, which then heads for frontiers in that box first. Needs the alignment saved above.
+if [ -n "${PREFER_REF:-}" ] && [ -f "$S/align_$NAME.json" ]; then
+  PREFER=$(python3 - "$S/align_$NAME.json" "$PREFER_REF" <<'PY'
+import json, math, sys
+al = json.load(open(sys.argv[1])); r = al["ref_pose"]; f = al["fresh_pose"]
+d = math.radians(f[2] - r[2]); c, s = math.cos(d), math.sin(d)
+x0, x1, y0, y1 = map(float, sys.argv[2].split())
+pts = [(c * (x - r[0]) - s * (y - r[1]) + f[0], s * (x - r[0]) + c * (y - r[1]) + f[1]) for x in (x0, x1) for y in (y0, y1)]
+xs = [p[0] for p in pts]; ys = [p[1] for p in pts]
+print(f"{min(xs):.2f} {max(xs):.2f} {min(ys):.2f} {max(ys):.2f}")
+PY
+)
+  echo "prefer box (live frame): $PREFER (ref $PREFER_REF)"
+fi
+PREFER=${PREFER:-} CRUISE=${CRUISE:-0.10} nohup python3 $R/tools/rover_live_map/steer.py $MIN > $S/steer_${NAME}.log 2>&1 &
 echo "run $NAME started: steer ${MIN} min, guard + bag + autosave on"
