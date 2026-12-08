@@ -8,7 +8,9 @@ rover_ekf:
     odom_frame: odom
     base_link_frame: base_link
     world_frame: odom
-    # wheel odometry: vx, vyaw, plus vy=0 (diff drive can't slide sideways; bounds y covariance)
+    # wheel odometry: vx, plus vy=0 (diff drive can't slide sideways; bounds y covariance). vyaw is in the config
+    # but rover_odom.py sends it with a 1e3 covariance while the IMU is alive, so heading comes from the gyro yaw;
+    # it only counts in the no-IMU fallback (ROVER_ODOM_NOIMU_WHEEL_YAW=1).
     odom0: /rover/odom/wheel
     odom0_config: [false, false, false,  false, false, false,
                    true,  true,  false,  false, false, true,

@@ -1,5 +1,5 @@
 # Rover Pro S3 STL-19P mapping params for slam_toolbox (Jazzy, online async).
-# Scan: /rover/scan, frame lidar_link. base_link -> lidar_link is published separately.
+# Scan: /rover/scan_deskew (deskewed copy of /rover/scan_sync), frame lidar_link. base_link -> lidar_link is published separately.
 slam_toolbox:
   ros__parameters:
     solver_plugin: solver_plugins::CeresSolver
@@ -12,7 +12,7 @@ slam_toolbox:
     odom_frame: odom
     map_frame: map
     base_frame: base_link
-    scan_topic: /rover/scan_sync
+    scan_topic: /rover/scan_deskew   # motion-compensated, mid-revolution stamp (scan_stamp.py)
     use_map_saver: true
     mode: mapping
     debug_logging: false
@@ -35,12 +35,12 @@ slam_toolbox:
     scan_buffer_maximum_scan_distance: 10.0
     link_match_minimum_response_fine: 0.2
     link_scan_maximum_distance: 1.5
-    loop_search_maximum_distance: 3.0
+    loop_search_maximum_distance: 2.0   # loop closures: strict, the repeated hallway/doorways gave false closures (tools/slam_drift)
     do_loop_closing: true
-    loop_match_minimum_chain_size: 10
+    loop_match_minimum_chain_size: 15
     loop_match_maximum_variance_coarse: 3.0
-    loop_match_minimum_response_coarse: 0.35
-    loop_match_minimum_response_fine: 0.45
+    loop_match_minimum_response_coarse: 0.5
+    loop_match_minimum_response_fine: 0.6
 
     correlation_search_space_dimension: 0.5
     correlation_search_space_resolution: 0.01
