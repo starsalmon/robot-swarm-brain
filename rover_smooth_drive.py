@@ -29,6 +29,7 @@ V_MIN = E("V_MIN", 0.06)            # slowest rolling speed near obstacles
 STOP_M = E("STOP_M", 0.20)          # corridor clearance from the nose => stop
 SLOW_M = E("SLOW_M", 0.80)          # start slowing below this clearance
 L8_STOP_M = E("L8_STOP_M", 0.15)
+L8_STALE_S = E("L8_STALE_S", 0.8)   # no /rover/tof/l8_cols for this long = L8 down: no motion (check never skipped)
 ACC = E("ACC", 0.12)                # m/s^2 ease-in
 DEC = E("DEC", 0.35)                # m/s^2 ease-out (safety stop is immediate)
 W_MAX = E("W_MAX", 0.06)            # firmware differential cap while rolling
@@ -89,7 +90,7 @@ class Smooth(Node):
         if not m.data and s.imu_ok: s.ev("imu lost")
         s.imu_ok = m.data
     def on_scan(s, m): s.scan = m; s.t_scan = time.monotonic()
-    def on_cols(s, m): s.cols = list(m.data); s.t_cols = time.monotonic()
+    def on_cols(s, m): s.cols = list(m.data); s.t_cols = time.monotonic(); s.l8_stale_ev = False
     def ev(s, k): s.bump_t = time.monotonic(); s.events = (s.events + [time.strftime("%H:%M:%S ") + k])[-10:]
 
     def pose(s):
@@ -186,6 +187,9 @@ class Smooth(Node):
         mode = s.goal.get("mode", "stop"); cruise = float(s.goal.get("v", CRUISE))
         age = now - s.t_scan; tv = 0.0; tw = 0.0; why = ""
         if mode == "stop": why = "goal stop"
+        elif s.cols is None or time.monotonic() - s.t_cols > L8_STALE_S:
+            why = "stop: l8 stale"
+            if not getattr(s, "l8_stale_ev", False): s.ev("l8 stale"); s.l8_stale_ev = True
         elif mode == "back":   # assistant-requested ease-back (rear corridor checked), e.g. off a curtain
             if s.ray(0.0, s.pts(), -1) > STOP_M and age < STALE_S: why = "backoff"; tv = -0.07
             else: why = "stop: behind"
