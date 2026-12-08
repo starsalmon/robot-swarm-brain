@@ -244,9 +244,10 @@ class RoverOdom(Node):
         self.x += ds * math.cos(self.th + dth / 2); self.y += ds * math.sin(self.th + dth / 2); self.th = math.atan2(math.sin(self.th + dth), math.cos(self.th + dth))
         a = 0.4  # light smoothing: ticks arrive at 10 Hz
         self.vx = (1 - a) * self.vx + a * ds / dt
-        # Skid-steer pivots over-read yaw rate; fused between IMU samples it made the EKF overshoot during IMU
-        # Wi-Fi gaps and snap back when the gyro yaw arrived (map g). Only send wheel yaw rate while the IMU is
-        # fresh; during a gap send 0 so the EKF holds heading until the board yaw catches up.
+        # While the IMU is alive the board-integrated gyro yaw owns heading: the wheel yaw rate goes out with a
+        # 1e3 covariance so the EKF ignores it. Skid-steer pivots over-read it (wheel/lidar turn ratio 1.04 on
+        # house_full_20261209a) and fusing it scaled every EKF turn by ~1.02 vs the scan matcher.
+        # The value is still sent (0 during an IMU gap) for logging; only the no-IMU fallback fuses it.
         self.wz = (1 - a) * self.wz + a * wz_meas if imu_fresh else 0.0
         o = Odometry()
         o.header.stamp = self.get_clock().now().to_msg()
@@ -259,7 +260,7 @@ class RoverOdom(Node):
             o.pose.covariance[k] = v
         o.twist.twist.linear.x, o.twist.twist.angular.z = self.vx, self.wz
         o.twist.covariance = [0.0] * 36
-        for k, v in ((0, 0.002), (7, 1e-4), (14, 1e3), (21, 1e3), (28, 1e3), (35, (0.05 if imu_fresh else 0.02) if imu_ok or NOIMU_WHEEL_YAW else 1.0)):
+        for k, v in ((0, 0.002), (7, 1e-4), (14, 1e3), (21, 1e3), (28, 1e3), (35, 1e3 if imu_ok else (0.02 if NOIMU_WHEEL_YAW else 1.0))):
             o.twist.covariance[k] = v
         self.pub.publish(o)
 
