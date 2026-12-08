@@ -1,0 +1,3 @@
+{"frame": "map", "base_map": "house_live_20261207k",
+ "note": "Spot at the hall entrance to the north-west where Rover wedged twice on 2026-12-07 (motor stalls, back-out failed).",
+ "zones": [{"name": "stall_spot_hall_nw", "why": "Rover wedged here twice on 2026-12-07", "poly": [[0.9, 1.9], [1.55, 1.9], [1.55, 3.0], [0.9, 3.0]]}]}
