@@ -88,6 +88,24 @@ json.dump({'ref_map':'$REF_MAP','ref_pose':r,'fresh_pose':f,'name':'$NAME'},open
   (cd $R && python3 tools/rover_live_map/keepout_xform.py $KO "$REF_POSE" "$FP" $REF_KEEPOUT) || exit 1
   KEEPOUT=$KO; KEEPOUT_FILE=/opt/fleet/$KO $R/smooth_start.sh
 fi
+# Explore regions (maps/lidar/explore_regions/<map>.json, that map's frame): rooms steer.py finishes first, nearest first.
+# Defaults to the file for the reference/base map; REGIONS_FILE=none turns it off. Moved into the live SLAM frame with the
+# saved alignment (fresh session) or used as-is (continued posegraph, same frame).
+RMAP=${REF_MAP:-$BASE}; REGIONS_FILE=${REGIONS_FILE:-$L/explore_regions/$RMAP.json}; REGIONS=
+if [ "$REGIONS_FILE" != none ] && [ -n "$RMAP" ] && [ -f "$REGIONS_FILE" ]; then
+  REGIONS=$(python3 - "$REGIONS_FILE" "$S/align_$NAME.json" "${REF_MAP:-}" <<'PY'
+import json, math, os, sys
+regs = json.load(open(sys.argv[1]))["regions"]
+if sys.argv[3]:   # fresh session aligned to REF_MAP: ref -> live
+    al = json.load(open(sys.argv[2])); r = al["ref_pose"]; f = al["fresh_pose"]
+    d = math.radians(f[2] - r[2]); c, s = math.cos(d), math.sin(d)
+    for g in regs: g["poly"] = [[round(c * (x - r[0]) - s * (y - r[1]) + f[0], 2), round(s * (x - r[0]) + c * (y - r[1]) + f[1], 2)] for x, y in g["poly"]]
+print(json.dumps([{"name": g["name"], "poly": g["poly"]} for g in regs]))
+PY
+) || { echo "explore regions: transform failed; not driving"; exit 1; }
+  echo "explore regions (live frame): $REGIONS"
+fi
+export REGIONS
 docker exec -d rover-lidar-slam bash -lc "source /opt/ros/jazzy/setup.bash; while true; do timeout 15 python3 /maps/lidar/render_map_png.py /maps/lidar/${NAME}_live >/dev/null 2>&1; sleep 20; done"
 docker exec rover-lidar-slam rm -f /tmp/gb_blacklist.json /tmp/map.npy
 docker cp $R/tools/rover_live_map/frontier.py rover-lidar-slam:/tmp/frontier.py

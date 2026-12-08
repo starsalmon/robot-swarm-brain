@@ -20,6 +20,7 @@ from std_msgs.msg import Bool, Float32, Float32MultiArray
 from tf2_ros import Buffer, TransformListener
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "tools", "rover_live_map"))
 import keepout
+from wp_follow import WP_TOL, next_wp, needs_face
 
 E = lambda k, d: type(d)(os.environ.get(k, d))
 GOAL_FILE = E("GOAL_FILE", "/logs/smooth/goal.json")
@@ -43,7 +44,13 @@ SPIN_MIN_RAD = E("SPIN_MIN_RAD", 0.05); SPIN_ESCAPE_S = E("SPIN_ESCAPE_S", 10.0)
 SPIN_ON_S = E("SPIN_ON_S", 0.35); SPIN_OFF_S = E("SPIN_OFF_S", 0.8)   # dead-end spins: short bursts + scan-match pauses
 COAST_S = E("COAST_S", 0.35); STALE_S = E("STALE_S", 1.0)
 NOSE = 0.12; HALF_W = 0.17; SELF_M = 0.12
-WP_TOL = 0.35
+# Rolling arcs are wide (W_MAX caps the differential: ~1.2 m radius at W_MAX 0.015 on the 2026-12-09 runs), so a waypoint
+# close by and well off the nose can't be reached by rolling and the rover orbits it. Then it turns in place to face it
+# (same short gyro-checked bursts as dead-end spins), and rolls on once it is within FACE_DONE_DEG.
+# Waypoints come from a path planned through mapped free space, so on a path the goal bias outweighs a wider gap
+# elsewhere (0.55/rad let open floor 40 deg off beat a doorway on the path); clearance checks below are unchanged.
+BIAS_WPS = E("BIAS_WPS", 1.2)
+TURN_R_M = E("TURN_R_M", 1.2); FACE_DEG = E("FACE_DEG", 60.0); FACE_DONE_DEG = E("FACE_DONE_DEG", 15.0)
 # Link loss mid-run (drive-board Wi-Fi out of range => IMU stream stops): after RETREAT_AFTER_S, back toward the
 # last spot where the link was good (breadcrumbs laid while IMU was healthy), up to RETREAT_M away, slowly, with the
 # lidar/keep-out obstacle checks still on, for at most RETREAT_MAX_S. Needs a fresh scan + SLAM pose (ProS3 link).
@@ -137,9 +144,9 @@ class Smooth(Node):
         g = s.goal; mode = g.get("mode")
         if p is None: return None
         if mode == "wps":
-            wps = g.get("wps") or []
-            while wps and math.hypot(wps[0][0] - p[0], wps[0][1] - p[1]) < WP_TOL: wps.pop(0)
+            wps = next_wp(g.get("wps") or [], p[0], p[1])
             if not wps: return None
+            s.want_d = math.hypot(wps[0][0] - p[0], wps[0][1] - p[1])
             return wrap(math.atan2(wps[0][1] - p[1], wps[0][0] - p[0]) - p[2])
         if mode == "heading": return wrap(math.radians(g["yaw"]) - p[2])
         return None
@@ -224,7 +231,7 @@ class Smooth(Node):
             for k in range(-12, 13):
                 d = math.radians(5 * k); cl = ray(d)
                 bias = 0.0 if want is None else abs(wrap(d - want))
-                sc = min(cl, 1.6) - 0.55 * bias - 0.25 * abs(d - s.d_prev) - (0.1 * abs(d) if want is None else 0)
+                sc = min(cl, 1.6) - (BIAS_WPS if mode == "wps" else 0.55) * bias - 0.25 * abs(d - s.d_prev) - (0.1 * abs(d) if want is None else 0)
                 if cl < 0.30: sc -= 5
                 if best is None or sc > best[0]: best = (sc, d, cl)
             _, d, cl = best
@@ -238,7 +245,11 @@ class Smooth(Node):
                 rot = abs(s.gz) * dt; s.sp_rot += rot; s.sp_burst += rot
                 tw = math.copysign(s.sp_w, s.spin) if ph < SPIN_ON_S else 0.0; why = "spin" if ph < SPIN_ON_S else "spin pause"
                 if abs(s.gz) > SPIN_MAX_RATE: tw = 0.0; why = "spin pause"   # slippery floor (tiles): same duty spins ~3x faster
-                if (ahead > 0.6 and ph >= SPIN_ON_S) or (now - s.spin_t) > 15: s.spin = None
+                if getattr(s, "face_id", None) == s.spin_t:   # turning to face the next waypoint: done once it is near the nose
+                    if want is None or (abs(want) < math.radians(FACE_DONE_DEG) and ph >= SPIN_ON_S): s.spin = None
+                    elif (now - s.spin_t) > 15: s.spin = None
+                    else: s.spin = math.copysign(1.0, want)   # never overshoot round the long way
+                elif (ahead > 0.6 and ph >= SPIN_ON_S) or (now - s.spin_t) > 15: s.spin = None
                 elif now - s.spin_t > SPIN_ESCAPE_S and s.sp_rot < 0.35:   # wedged even at full spin power: back out, then turn
                     s.spin = None; s.escapes = [e for e in getattr(s, "escapes", []) if now - e < 120] + [now]
                     if len(s.escapes) > 2: s.goal = {"mode": "stop"}; s.ev("stuck: gave up"); why = "stop: stuck"
@@ -255,6 +266,9 @@ class Smooth(Node):
                 why = "no gap"; s.blocked_since = s.blocked_since or now
                 if now - s.blocked_since > 1.5:
                     s.spin = 1.0 if d >= 0 else -1.0; s.spin_t = now; s.blocked_since = None
+            elif mode == "wps" and want is not None and needs_face(want, getattr(s, "want_d", 9.0), TURN_R_M, FACE_DEG):
+                s.blocked_since = None; why = "face wp"   # eases to a stop, then turns in gyro-checked bursts
+                s.spin = math.copysign(1.0, want); s.spin_t = now; s.face_id = now; s.ev("face wp %.0f deg" % math.degrees(want))
             else:
                 s.blocked_since = None
                 clear = min(ahead, cl)

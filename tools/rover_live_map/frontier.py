@@ -3,10 +3,11 @@ import json, os, subprocess, io, math, collections, os, sys
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import keepout
-BL = "/tmp/gb_blacklist.json"
+BL = os.environ.get("FRONTIER_BL", "/tmp/gb_blacklist.json")
+MAP = os.environ.get("FRONTIER_MAP", "/tmp/map")   # MAP.npy + MAP_meta.json, written by mpose.py
 KO = os.environ.get("KEEPOUT", "/tmp/keepout.json")   # no-go zones (map frame); missing file = none
 def load():
-    a = np.load("/tmp/map.npy"); meta = json.load(open("/tmp/map_meta.json"))
+    a = np.load(MAP + ".npy"); meta = json.load(open(MAP + "_meta.json"))
     return a, meta
 def scale_cells(n, res):
     """Inflation radii are in cells of the 0.05 m grid; keep the same metres on a finer grid (e.g. 0.025 m)."""
@@ -35,7 +36,9 @@ def plan(px, py, min_d=1.0, infl=5):
     q = collections.deque([(cy, cx)]); dist[cy, cx] = 0; best = None
     # PREFER="x0 x1 y0 y1" box or "x1 y1 x2 y2 ..." polygon (live map frame): among reachable frontiers, take the one nearest the middle of that box
     # (e.g. the far-west rooms); with none left inside the box, fall back to the nearest frontier.
+    # PREFER_MODE=toward (steer.py REGIONS): with none inside, the reachable frontier nearest the box middle instead.
     pref = os.environ.get("PREFER", "")
+    toward = bool(pref) and os.environ.get("PREFER_MODE") == "toward"   # [wps, L, in_box, region_free_m2]; never falls back outside
     if pref:
         pv = [float(v) for v in pref.split()]
         if len(pv) == 4:   # axis-aligned box x0 x1 y0 y1
@@ -61,8 +64,23 @@ def plan(px, py, min_d=1.0, infl=5):
                 ny, nx = y + dy, x + dx
                 if 0 <= ny < H and 0 <= nx < W and dist[ny, nx] < 0 and pas[ny, nx]:
                     dist[ny, nx] = dist[y, x] + 1; par[(ny, nx)] = (y, x); q.append((ny, nx))
+        in_box = best is not None
+        free_m2 = 0.0
+        if toward:   # mapped floor inside the region (steer.py: a region with floor but no frontier left is done)
+            fy, fx = np.nonzero(free); wxs = M["ox"] + (fx + .5) * res; wys = M["oy"] + (fy + .5) * res
+            bx = (wxs >= min(q[0] for q in PP)) & (wxs <= max(q[0] for q in PP)) & (wys >= min(q[1] for q in PP)) & (wys <= max(q[1] for q in PP))
+            free_m2 = sum(1 for x_, y_ in zip(wxs[bx], wys[bx]) if in_pref(x_, y_)) * res * res
+            if best is None:   # region not reached yet: the reachable frontier nearest its middle leads there
+                for (y, x) in zip(*np.nonzero(fr & (dist >= 0))):
+                    if dist[y, x] * res < min_d: continue
+                    wx, wy = M["ox"] + (x + .5) * res, M["oy"] + (y + .5) * res
+                    if not all(math.hypot(wx - b[0], wy - b[1]) > 0.8 for b in bl): continue
+                    n = fr[max(0, y - scale_cells(8, res)):y + scale_cells(8, res) + 1, max(0, x - scale_cells(8, res)):x + scale_cells(8, res) + 1].sum()
+                    if n < scale_cells(10, res): continue
+                    dd = math.hypot(wx - pcx, wy - pcy)
+                    if best is None or dd < best[0]: best = (dd, y, x)
         if best is not None: best = best[1:]
-        elif os.environ.get("PREFER_ONLY") == "1": return None
+        elif os.environ.get("PREFER_ONLY") == "1" or toward: return None
         else:   # nothing left in the preferred box: nearest reachable frontier
             dist[:] = -1; par = {}; q = collections.deque([(cy, cx)]); dist[cy, cx] = 0
     while best is None and q:
@@ -82,7 +100,8 @@ def plan(px, py, min_d=1.0, infl=5):
     path.reverse()
     wps = [path[i] for i in range(scale_cells(12, res), len(path), scale_cells(12, res))]
     if not wps or wps[-1] != path[-1]: wps.append(path[-1])
-    return [(M["ox"] + (x + .5) * res, M["oy"] + (y + .5) * res) for y, x in wps], len(path) * res
+    out = [[(M["ox"] + (x + .5) * res, M["oy"] + (y + .5) * res) for y, x in wps], len(path) * res]
+    return out + [in_box, round(free_m2, 2)] if toward else out
 def plan_to(px, py, tx, ty, infl=5):
     """BFS path from the rover to the passable cell nearest (tx, ty); None if unreachable."""
     a, M = load(); res = M["res"]; H, W = a.shape

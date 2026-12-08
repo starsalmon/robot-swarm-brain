@@ -1,0 +1,9 @@
+{
+ "frame": "map",
+ "base_map": "house_live_20261208k_nw",
+ "note": "Rooms explore finishes first in a full-house run (steer.py REGIONS, nearest unfinished region first), in the frame of the active map. smooth_map_run.sh moves them into the live SLAM frame. Both were left unmapped by greedy nearest-frontier exploring on 2026-12-09.",
+ "regions": [
+  {"name": "far_west", "poly": [[-6.6, -1.0], [-3.0, -1.0], [-3.0, 5.2], [-6.6, 5.2]]},
+  {"name": "nw_rooms", "poly": [[-2.9, 1.2], [1.8, 1.2], [1.8, 5.2], [-2.9, 5.2]]}
+ ]
+}
