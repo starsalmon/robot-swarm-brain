@@ -58,6 +58,7 @@ def plan(px, py, min_d=1.0, infl=5):
                 if 0 <= ny < H and 0 <= nx < W and dist[ny, nx] < 0 and pas[ny, nx]:
                     dist[ny, nx] = dist[y, x] + 1; par[(ny, nx)] = (y, x); q.append((ny, nx))
         if best is not None: best = best[1:]
+        elif os.environ.get("PREFER_ONLY") == "1": return None
         else:   # nothing left in the preferred box: nearest reachable frontier
             dist[:] = -1; par = {}; q = collections.deque([(cy, cx)]); dist[cy, cx] = 0
     while best is None and q:
