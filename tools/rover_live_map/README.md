@@ -5,7 +5,9 @@ The pilot keeps doing its 20 Hz lidar/L8/bump safety checks. Nothing here touche
 
 - `mpose.py`: runs inside `rover-lidar-slam` (`docker cp` it to /tmp, then `docker exec -d`). Writes the map->base_link pose
   to /tmp/mpose.json at 5 Hz and the /map grid to /tmp/map.npy every 4 s.
-- `frontier.py`: runs inside `rover-lidar-slam` too. BFS to the nearest reachable frontier (0.25 m inflation) and returns waypoints.
+- `frontier.py`: runs inside `rover-lidar-slam` too. BFS over the inflated free space (0.25 m) to the nearest reachable frontier
+  and returns waypoints and the path length; `PREFER` (box/polygon) picks frontiers in a region, `PREFER_MODE=toward` also leads
+  toward a region not mapped yet; `to PX PY TX TY` plans to a point; `bl X Y` blacklists a goal (0.8 m).
 - `d.py CMD...`: the host-side CLI. `fwd V T [W]`, `rot DEG`, `head DEG`, `face X Y`, `to X Y`, `topx PX PY`, `explore`, `scan360`, `look`, `mp`.
   Turns are short in-place bursts (0.12-0.32 s) checked against the SLAM yaw, because the firmware spins at ~120 deg/s whatever
   `w` is asked for, so one long turn overshoots by 40-50 deg. Legs are straight (`w=0`) and re-aimed between legs.
@@ -18,10 +20,18 @@ Stop-start bursts smeared the map, so live mapping now uses a continuous control
 - `rover_smooth_drive.py` (repo root; `smooth_start.sh` / `smooth_end.sh`): 20 Hz `/cmd_vel`, follow-the-gap over
   body-wide lidar corridors biased to a goal, eased accel/decel, cruise ~0.13 m/s, gentle arcs (angular.z slewed and
   capped at the firmware mix's 0.06 differential), slows near obstacles, stops on corridor < 0.20 m / L8 / bump / stall,
-  coasts at 0.06 m/s on a lidar gap > 0.35 s and stops after 1 s. Slow spin only at dead ends.
+  coasts at 0.06 m/s on a lidar gap > 0.35 s and stops after 1 s. Slow spin at dead ends. On a waypoint path
+  (`wp_follow.py`): passed waypoints are dropped, the path bias outweighs a wider gap off the path, and a waypoint off the
+  rolling arc (> 60 deg off and closer than the ~1.2 m minimum turn radius allows) gets an in-place turn to face it in the
+  same gyro-checked bursts, then rolling resumes within 15 deg.
   Goal: `/data/swarm/logs/smooth/goal.json`; status: `/data/swarm/logs/smooth/status.json`.
-- `steer.py MINUTES`: keeps feeding the nearest reachable frontier (via `frontier.py` in `rover-lidar-slam`) as
-  waypoints without stopping the rover; blacklists goals with no progress for 25 s. `touch /data/swarm/logs/smooth/STOP` ends it.
+- `steer.py MINUTES`: keeps feeding reachable frontiers (via `frontier.py` in `rover-lidar-slam`) as waypoints without
+  stopping the rover, re-planning every 10 s. Each goal is tracked by its planned path length (`progress.py`): no 0.4 m
+  shortening in 45 s, or over its time budget (60 s + 25 s per metre), blacklists it and the next frontier is taken.
+  `REGIONS` (from `maps/lidar/explore_regions/<map>.json`, moved into the live frame by `smooth_map_run.sh`): rooms to finish
+  first, nearest first (currently the far-west and NW rooms), then nearest frontier. `touch /data/swarm/logs/smooth/STOP` ends it.
+- `test_explore.py`: offline tests (no ROS, no motion): goal give-up on the logged circling episodes, waypoint following
+  with Rover's turn radius, region frontiers. Run with `bash tools/slam_drift/run.sh ../rover_live_map/test_explore.py`.
 
 ## Yaw-robust mapping runs (2026-12-07)
 - `rover_odom.py` unwraps the board's integrated yaw into a gap-proof continuous yaw (rebases on board reboot / stamp jumps, drops >45 deg glitches); the EKF fuses that yaw (`imu0_relative`), so Wi-Fi IMU dropouts no longer freeze heading.
