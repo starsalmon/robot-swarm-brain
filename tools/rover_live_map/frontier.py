@@ -98,9 +98,7 @@ def plan(px, py, min_d=1.0, infl=5):
     path = [best]
     while path[-1] != (cy, cx): path.append(par[path[-1]])
     path.reverse()
-    wps = [path[i] for i in range(scale_cells(12, res), len(path), scale_cells(12, res))]
-    if not wps or wps[-1] != path[-1]: wps.append(path[-1])
-    out = [[(M["ox"] + (x + .5) * res, M["oy"] + (y + .5) * res) for y, x in wps], len(path) * res]
+    out = list(polyline(path, pas, M, occ, infl))
     return out + [in_box, round(free_m2, 2)] if toward else out
 def plan_to(px, py, tx, ty, infl=5):
     """BFS path from the rover to the passable cell nearest (tx, ty); None if unreachable."""
@@ -126,9 +124,33 @@ def plan_to(px, py, tx, ty, infl=5):
     path = [best]
     while path[-1] != (cy, cx): path.append(par[path[-1]])
     path.reverse()
-    wps = [path[i] for i in range(scale_cells(12, res), len(path), scale_cells(12, res))]
-    if not wps or wps[-1] != path[-1]: wps.append(path[-1])
-    return [(M["ox"] + (x + .5) * res, M["oy"] + (y + .5) * res) for y, x in wps], len(path) * res
+    return list(polyline(path, pas, M, occ, infl))
+def prune(path, pas):
+    """String-pull a BFS cell path: keep a corner only where the straight line to the next kept cell would leave the
+    passable (inflated) grid. Gives straight legs Rover can roll along instead of a cell-by-cell staircase."""
+    if len(path) <= 2: return list(path)
+    def los(a, b):
+        (y0, x0), (y1, x1) = a, b; n = max(abs(y1 - y0), abs(x1 - x0))
+        for k in range(1, n):
+            y = int(round(y0 + (y1 - y0) * k / n)); x = int(round(x0 + (x1 - x0) * k / n))
+            if not pas[y, x]: return False
+        return True
+    out = [path[0]]; i = 0
+    while i < len(path) - 1:
+        j = i + 1
+        while j + 1 < len(path) and los(path[i], path[j + 1]): j += 1   # extend the leg while it stays clear
+        out.append(path[j]); i = j
+    return out
+PRUNE_EXTRA = int(os.environ.get("PRUNE_EXTRA", "3"))   # cells (0.05 m grid): extra clearance for straightened legs
+def polyline(path, pas, M, occ, infl):
+    """[waypoints (corners, map frame) after the start cell, length m]. Legs are straightened only where they keep
+    PRUNE_EXTRA cells more clearance than the planner's inflation, so corners stay off the walls; tight spots keep the
+    BFS path cell by cell."""
+    res = M["res"]
+    c = prune(path, pas & ~dilate(occ, infl + scale_cells(PRUNE_EXTRA, res)) if PRUNE_EXTRA > 0 else pas)
+    w = [(M["ox"] + (x + .5) * res, M["oy"] + (y + .5) * res) for y, x in c]
+    L = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(w, w[1:]))
+    return w[1:] if len(w) > 1 else w, L
 def blacklist(x, y):
     try: bl = json.load(open(BL))
     except Exception: bl = []

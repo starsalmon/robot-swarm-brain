@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Offline tests for explore goal handling and waypoint following (no ROS, no motion): python3 test_explore.py
 
-Replays the three circling episodes of house_full_20261209b (steer log: goal, planned path length every ~20 s) and a
-kinematic model of Rover rolling at its measured minimum arc (1.2 m radius, 0.1 m/s) round a doorway corner.
+Replays the three circling episodes of house_full_20261209b (steer log: goal, planned path length every ~20 s), a
+kinematic model of Rover rolling at its measured minimum arc (1.2 m radius, 0.1 m/s) on pure pursuit, the turn gate,
+the run-c wedge, path pruning and region frontiers.
 """
 import json, math, os, sys, tempfile, unittest
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from progress import GoalProgress
-from wp_follow import next_wp, needs_face
+from wp_follow import carrot, TurnGate, swing_blocked
 
 # (seconds from episode start, goal x, goal y, path m) from steer_house_full_20261209b.log
 EP_A = [(0, -3.34, -3.44, 2.7), (20, -3.34, -3.44, 3.4), (41, -3.34, -3.45, 2.2), (61, -3.34, -3.40, 3.1), (82, -3.34, -3.40, 2.4),
@@ -59,50 +60,68 @@ class TestProgress(unittest.TestCase):
         self.assertEqual(g.update((2.0, 0), 3, 20), "new")
 
 
-V = 0.10; R = 1.2; W_ROLL = V / R; W_SPIN = math.radians(30); DT = 0.05
+V = 0.10; R = 1.2; W_ROLL = V / R; W_SPIN = math.radians(20); DT = 0.05
 
 
-def follow(wps, face, t_max=120.0, x=0.0, y=0.0, th=0.0):
-    """Kinematic Rover: rolls at V with yaw rate capped at V/R (gentle arcs), steering at the next waypoint; with face=True
-    it turns in place when the waypoint is off the rolling arc (needs_face), as rover_smooth_drive does. Returns
-    (time to finish or None, wps left, max distance from the path)."""
-    wps = [list(w) for w in wps]; t = 0.0; spinning = False
+def follow(wps, t_max=120.0, x=0.0, y=0.0, th=0.0, ld=0.9):
+    """Kinematic Rover: rolls at V with yaw rate capped at V/R (its ~1.2 m minimum arc), pure pursuit on the path, and
+    turns in place (one continuous turn at 20 deg/s) only when TurnGate says so. Returns (time to finish or None,
+    number of in-place turns, fraction of time turning)."""
+    wps = [list(w) for w in wps]; t = 0.0; gate = TurnGate(); turns = 0; t_turn = 0.0
     while t < t_max:
-        if face: next_wp(wps, x, y)
-        else:
-            while wps and math.hypot(wps[0][0] - x, wps[0][1] - y) < 0.35: wps.pop(0)   # before: reached-only
-        if not wps: return t, 0
-        want = (math.atan2(wps[0][1] - y, wps[0][0] - x) - th + math.pi) % (2 * math.pi) - math.pi
-        d = math.hypot(wps[0][0] - x, wps[0][1] - y)
-        if face and (spinning or needs_face(want, d, R)):
-            spinning = abs(want) > math.radians(15)
-            if spinning: th += math.copysign(min(W_SPIN * DT, abs(want)), want); t += DT; continue
+        c, _ = carrot(wps, x, y, ld)
+        if c is None: return t, turns, t_turn / max(t, 1e-9)
+        want = (math.atan2(c[1] - y, c[0] - x) - th + math.pi) % (2 * math.pi) - math.pi
+        was = gate.turning(); d = gate.update(want, True, t)
+        if d:
+            turns += not was; th += d * W_SPIN * DT; t += DT; t_turn += DT; continue
         w = max(-W_ROLL, min(W_ROLL, W_ROLL * want / math.radians(40)))
         th += w * DT; x += V * math.cos(th) * DT; y += V * math.sin(th) * DT; t += DT
-    return None, len(wps)
+    return None, turns, t_turn / t
 
 
 DOOR = [(0.6, 0), (1.2, 0), (1.2, 0.6), (1.2, 1.2), (1.2, 1.8)]          # east, then a 90 deg turn north through a doorway
 BACK = [(-0.6, 0.0), (-1.2, 0.0)]                                          # goal straight behind (after a replan)
+LONG = [(3.0, 0.0), (3.0, 3.0), (0.0, 3.0)]                                # two 90 deg corners in open space
 
 
 class TestFollow(unittest.TestCase):
-    def test_corner_old_orbits(self):
-        t, left = follow(DOOR, face=False); self.assertIsNone(t)          # the house_full_20261209b behaviour
+    def test_corner_rolls_without_turning(self):   # a 90 deg corner is rolled on the arc, no stop-and-spin
+        t, turns, frac = follow(DOOR); self.assertIsNotNone(t); self.assertLess(t, 60); self.assertEqual(turns, 0)
 
-    def test_corner_new_finishes(self):
-        t, left = follow(DOOR, face=True); self.assertIsNotNone(t); self.assertLess(t, 60)
+    def test_long_path_rolls(self):
+        t, turns, frac = follow(LONG); self.assertIsNotNone(t); self.assertEqual(turns, 0)
 
-    def test_behind_new_finishes(self):
-        t, _ = follow(BACK, face=True); self.assertIsNotNone(t); self.assertLess(t, 40)
+    def test_behind_one_turn(self):   # goal behind: exactly one continuous in-place turn, then rolls
+        t, turns, frac = follow(BACK); self.assertIsNotNone(t); self.assertEqual(turns, 1); self.assertLess(t, 40)
 
-    def test_far_waypoint_rolls(self):   # a waypoint far off the nose is reachable on an arc: no in-place turn
-        self.assertFalse(needs_face(math.radians(70), 3.0, R)); self.assertTrue(needs_face(math.radians(70), 0.6, R))
-        self.assertFalse(needs_face(math.radians(40), 0.3, R))
+    def test_gate_latches_direction(self):   # bearing flipping across +-180 must not flip the turn (run c ground a jamb so)
+        g = TurnGate(); self.assertEqual(g.update(math.radians(170), True, 0), 1.0)
+        self.assertEqual(g.update(math.radians(-175), True, 0.5), 1.0); self.assertEqual(g.update(math.radians(-170), True, 1.0), 1.0)
+        self.assertEqual(g.update(math.radians(20), True, 2.0), 0)
 
-    def test_passed_waypoint_dropped(self):
-        w = next_wp([[1.0, 0.0], [1.6, 0.0]], 1.3, 0.45); self.assertEqual(w, [[1.6, 0.0]])
-        w = next_wp([[1.0, 0.0], [1.6, 0.0]], 0.4, 0.0); self.assertEqual(len(w), 2)
+    def test_gate_hysteresis(self):
+        g = TurnGate(); self.assertEqual(g.update(math.radians(140), True, 0), 1.0); g.update(math.radians(10), True, 1)
+        self.assertEqual(g.update(math.radians(140), True, 2), 0)          # within hold: needs > 160
+        self.assertEqual(g.update(math.radians(140), True, 6), 1.0)        # after hold
+        self.assertEqual(TurnGate().update(math.radians(100), True, 0), 0)  # 100 deg off: roll, no turn
+
+    def test_gate_needs_room(self):
+        self.assertEqual(TurnGate().update(math.radians(170), False, 0), 0)
+
+    def test_carrot_slides_along(self):
+        w = [[1.0, 0.0], [1.0, 2.0]]; c, rem = carrot(w, 0.0, 0.0, 0.9); self.assertAlmostEqual(c[0], 0.9, 2)
+        w = [[1.0, 0.0], [1.0, 2.0]]; c, rem = carrot(w, 1.05, 0.5, 0.9); self.assertEqual(len(w), 1); self.assertAlmostEqual(c[1], 1.4, 1)
+        w = [[1.0, 0.0], [1.0, 0.5], [0.0, 0.5]]; carrot(w, 0.2, 0.05, 0.9); self.assertEqual(len(w), 3)   # U-turn: no shortcut
+        w = [[1.0, 0.0]]; c, rem = carrot(w, 0.8, 0.0, 0.9); self.assertIsNone(c); self.assertEqual(w, [])
+
+    def test_wedge_turn_stops(self):   # closest returns during run c's last turns (10:17:04-10:17:12): stop at the jamb
+        seq = [0.39, 0.38, 0.29, 0.32, 0.14]; near0 = seq[0]; hit = None
+        for i, n in enumerate(seq):
+            if n >= 0.20: near0 = min(near0, n)
+            if swing_blocked(n, near0, 0.20): hit = i; break
+        self.assertEqual(hit, 4)
+        self.assertFalse(swing_blocked(0.18, 0.18, 0.20))   # a wall already that close at the start is not a reason to stop
 
 
 class TestRegionFrontier(unittest.TestCase):
@@ -121,6 +140,13 @@ class TestRegionFrontier(unittest.TestCase):
         r = s.f.plan(1.0, 1.5)
         s.assertIsNotNone(r); wps, L, in_box, m2 = r
         s.assertFalse(in_box); s.assertLess(m2, 2.0); s.assertGreater(wps[-1][0], 2.4)   # frontier at the door, east side
+
+    def test_pruned_path_is_straight_legs(s):
+        os.environ["PREFER"] = ""; import importlib, frontier; f = importlib.reload(frontier)
+        r = f.plan_to(1.0, 1.0, 1.5, 2.3)   # open room: one straight leg
+        s.assertIsNotNone(r); s.assertLessEqual(len(r[0]), 2); s.assertAlmostEqual(r[1], math.hypot(0.5, 1.3), delta=0.15)
+        r = f.plan_to(1.0, 1.5, 3.2, 1.5)   # out through the door: few corners, not a cell staircase
+        s.assertIsNotNone(r); s.assertLess(len(r[0]), 15)
 
     def test_mapped_region_counts_floor(s):
         a = np.load(s.d + "/m.npy"); a[5:55, 51:96] = 0; a[5:55, 96] = 100; np.save(s.d + "/m.npy", a)

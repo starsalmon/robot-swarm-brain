@@ -20,7 +20,7 @@ from std_msgs.msg import Bool, Float32, Float32MultiArray
 from tf2_ros import Buffer, TransformListener
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "tools", "rover_live_map"))
 import keepout
-from wp_follow import WP_TOL, next_wp, needs_face
+from wp_follow import WP_TOL, carrot, TurnGate, swing_blocked
 
 E = lambda k, d: type(d)(os.environ.get(k, d))
 GOAL_FILE = E("GOAL_FILE", "/logs/smooth/goal.json")
@@ -41,16 +41,21 @@ IMU_RESUME_S = E("IMU_RESUME_S", 1.0)   # resume this long after /rover/odom/imu
 SPIN_MAX_RATE = E("SPIN_MAX_RATE", 0.6)   # rad/s gyro; cut a spin burst above this so scan matching keeps up
 SPIN_W_MAX = E("SPIN_W_MAX", 0.18); SPIN_W_STEP = E("SPIN_W_STEP", 0.03)   # raise spin power per burst while the gyro sees no turn
 SPIN_MIN_RAD = E("SPIN_MIN_RAD", 0.05); SPIN_ESCAPE_S = E("SPIN_ESCAPE_S", 10.0)    # < this per burst = not turning; wedged this long => back out
-SPIN_ON_S = E("SPIN_ON_S", 0.35); SPIN_OFF_S = E("SPIN_OFF_S", 0.8)   # dead-end spins: short bursts + scan-match pauses
+SPIN_POWER_S = E("SPIN_POWER_S", 1.0)   # spins are one continuous turn; each SPIN_POWER_S with < SPIN_MIN_RAD turned => more power
 COAST_S = E("COAST_S", 0.35); STALE_S = E("STALE_S", 1.0)
 NOSE = 0.12; HALF_W = 0.17; SELF_M = 0.12
-# Rolling arcs are wide (W_MAX caps the differential: ~1.2 m radius at W_MAX 0.015 on the 2026-12-09 runs), so a waypoint
-# close by and well off the nose can't be reached by rolling and the rover orbits it. Then it turns in place to face it
-# (same short gyro-checked bursts as dead-end spins), and rolls on once it is within FACE_DONE_DEG.
+# Path following (wp_follow.py): pure pursuit on the pruned path, carrot LOOKAHEAD_M ahead of the closest point, since
+# rolling arcs are wide (~1.2 m radius at W_MAX 0.015). Turn in place only when the carrot is behind (> TURN_ON_DEG),
+# as one continuous turn, until it is within TURN_OFF_DEG; another needs > TURN_AGAIN_DEG for TURN_HOLD_S.
+# A goal turn needs SWEEP_R clear all round (body corners ~0.21 m from the lidar), else it keeps rolling; a dead-end
+# turn without that room backs out first (rear corridor checked). Any turn stops and backs out when something inside
+# SWEEP_R gets closer while turning (a corner swinging into it), and never raises power into a contact. Steering toward a carrot > SLOW_TURN_DEG off rolls at V_MIN.
+LOOKAHEAD_M = E("LOOKAHEAD_M", 0.9); TURN_ON_DEG = E("TURN_ON_DEG", 135.0); TURN_OFF_DEG = E("TURN_OFF_DEG", 25.0)
+TURN_AGAIN_DEG = E("TURN_AGAIN_DEG", 160.0); TURN_HOLD_S = E("TURN_HOLD_S", 4.0); SWEEP_R = E("SWEEP_R", 0.20)
+SLOW_TURN_DEG = E("SLOW_TURN_DEG", 60.0)
 # Waypoints come from a path planned through mapped free space, so on a path the goal bias outweighs a wider gap
 # elsewhere (0.55/rad let open floor 40 deg off beat a doorway on the path); clearance checks below are unchanged.
 BIAS_WPS = E("BIAS_WPS", 1.2)
-TURN_R_M = E("TURN_R_M", 1.2); FACE_DEG = E("FACE_DEG", 60.0); FACE_DONE_DEG = E("FACE_DONE_DEG", 15.0)
 # Link loss mid-run (drive-board Wi-Fi out of range => IMU stream stops): after RETREAT_AFTER_S, back toward the
 # last spot where the link was good (breadcrumbs laid while IMU was healthy), up to RETREAT_M away, slowly, with the
 # lidar/keep-out obstacle checks still on, for at most RETREAT_MAX_S. Needs a fresh scan + SLAM pose (ProS3 link).
@@ -84,6 +89,7 @@ class Smooth(Node):
         s.pses = s.create_publisher(Bool, "/rover/session", 10)
         s.tfb = Buffer(); TransformListener(s.tfb, s)
         s.ko = keepout.Grid(keepout.load(KEEPOUT_FILE))
+        s.gate = TurnGate(TURN_ON_DEG, TURN_OFF_DEG, TURN_AGAIN_DEG, TURN_HOLD_S)
         if s.ko.m is not None: s.get_logger().info(f"keep-out: {len(s.ko.polys)} zone(s) from {KEEPOUT_FILE}")
         os.makedirs(os.path.dirname(STATUS_FILE), exist_ok=True)
         s.create_timer(0.05, s.step); s.create_timer(0.25, s.status)
@@ -144,10 +150,9 @@ class Smooth(Node):
         g = s.goal; mode = g.get("mode")
         if p is None: return None
         if mode == "wps":
-            wps = next_wp(g.get("wps") or [], p[0], p[1])
-            if not wps: return None
-            s.want_d = math.hypot(wps[0][0] - p[0], wps[0][1] - p[1])
-            return wrap(math.atan2(wps[0][1] - p[1], wps[0][0] - p[0]) - p[2])
+            c, _ = carrot(g.get("wps") or [], p[0], p[1], LOOKAHEAD_M)
+            if c is None: return None
+            return wrap(math.atan2(c[1] - p[1], c[0] - p[0]) - p[2])
         if mode == "heading": return wrap(math.radians(g["yaw"]) - p[2])
         return None
 
@@ -235,23 +240,31 @@ class Smooth(Node):
                 if cl < 0.30: sc -= 5
                 if best is None or sc > best[0]: best = (sc, d, cl)
             _, d, cl = best
-            if s.spin is not None:                 # dead-end: spin in short bursts, pausing for scan match, until a gap shows up front
-                if getattr(s, "sp_id", None) != s.spin_t:   # new spin: reset gyro bookkeeping
-                    s.sp_id = s.spin_t; s.sp_w = SPIN_W; s.sp_rot = 0.0; s.sp_burst = 0.0; s.sp_k = -1
-                k = int((now - s.spin_t) // (SPIN_ON_S + SPIN_OFF_S)); ph = (now - s.spin_t) % (SPIN_ON_S + SPIN_OFF_S)
-                if k != s.sp_k:                    # burst ended: no rotation on the gyro => more power next burst (carpet)
-                    if s.sp_k >= 0 and s.sp_burst < SPIN_MIN_RAD: s.sp_w = min(SPIN_W_MAX, s.sp_w + SPIN_W_STEP)
-                    s.sp_k = k; s.sp_burst = 0.0
-                rot = abs(s.gz) * dt; s.sp_rot += rot; s.sp_burst += rot
-                tw = math.copysign(s.sp_w, s.spin) if ph < SPIN_ON_S else 0.0; why = "spin" if ph < SPIN_ON_S else "spin pause"
-                if abs(s.gz) > SPIN_MAX_RATE: tw = 0.0; why = "spin pause"   # slippery floor (tiles): same duty spins ~3x faster
-                if getattr(s, "face_id", None) == s.spin_t:   # turning to face the next waypoint: done once it is near the nose
-                    if want is None or (abs(want) < math.radians(FACE_DONE_DEG) and ph >= SPIN_ON_S): s.spin = None
-                    elif (now - s.spin_t) > 15: s.spin = None
-                    else: s.spin = math.copysign(1.0, want)   # never overshoot round the long way
-                elif (ahead > 0.6 and ph >= SPIN_ON_S) or (now - s.spin_t) > 15: s.spin = None
-                elif now - s.spin_t > SPIN_ESCAPE_S and s.sp_rot < 0.35:   # wedged even at full spin power: back out, then turn
-                    s.spin = None; s.escapes = [e for e in getattr(s, "escapes", []) if now - e < 120] + [now]
+            near = min((math.hypot(x, y) for x, y in pts), default=9.0); room = near >= SWEEP_R
+            goal_turn = s.gate.update(want, room, now) if (mode == "wps" and s.spin is None and not s.blocked_since) or getattr(s, "turn_id", None) == s.spin_t else 0
+            if goal_turn and s.spin is None:      # carrot behind: one continuous in-place turn, direction fixed for the turn
+                s.spin = goal_turn; s.spin_t = now; s.turn_id = now; s.ev("turn %+.0f deg" % math.degrees(want))
+            if s.spin is not None:                 # in-place turn (carrot behind, or a dead end): continuous, gyro-rate capped
+                if getattr(s, "sp_id", None) != s.spin_t:   # new turn: reset gyro bookkeeping
+                    s.sp_id = s.spin_t; s.sp_w = SPIN_W; s.sp_rot = 0.0; s.sp_win = 0.0; s.sp_wt = now; s.sp_near = near
+                rot = abs(s.gz) * dt; s.sp_rot += rot; s.sp_win += rot
+                if now - s.sp_wt >= SPIN_POWER_S:  # no rotation on the gyro => more power (carpet), never into a contact
+                    if s.sp_win < SPIN_MIN_RAD and room: s.sp_w = min(SPIN_W_MAX, s.sp_w + SPIN_W_STEP)
+                    s.sp_wt = now; s.sp_win = 0.0
+                tw = math.copysign(s.sp_w, s.spin); why = "spin"
+                if abs(s.gz) > SPIN_MAX_RATE: tw = 0.0; why = "spin pause"   # slippery floor (tiles): keep it slow for scan matching
+                is_goal = getattr(s, "turn_id", None) == s.spin_t
+                if near >= SWEEP_R: s.sp_near = min(s.sp_near, near)
+                if swing_blocked(near, s.sp_near, SWEEP_R):                       # stop turning before a corner catches it (run c wedged on a door jamb)
+                    s.spin = None; s.gate.cancel(now); s.escapes = [e for e in getattr(s, "escapes", []) if now - e < 120] + [now]
+                    if len(s.escapes) > 2: s.goal = {"mode": "stop"}; s.ev("stuck: gave up"); why = "stop: stuck"
+                    else: s.bump_t = now - 0.6; s.ev("turn blocked (%.2f m): backing out" % near); why = "backoff"
+                elif is_goal:
+                    if not s.gate.turning(): s.spin = None
+                    elif now - s.spin_t > 15: s.spin = None; s.gate.cancel(now)
+                elif ahead > 0.6 or (now - s.spin_t) > 15: s.spin = None
+                if s.spin is not None and now - s.spin_t > SPIN_ESCAPE_S and s.sp_rot < 0.35:   # wedged even at full power: back out
+                    s.spin = None; s.gate.cancel(now); s.escapes = [e for e in getattr(s, "escapes", []) if now - e < 120] + [now]
                     if len(s.escapes) > 2: s.goal = {"mode": "stop"}; s.ev("stuck: gave up"); why = "stop: stuck"
                     else: s.bump_t = now - 0.6; s.ev("spin stuck: backing out"); why = "backoff"
             elif ahead < STOP_M or (l8 is not None and l8 < L8_STOP_M):
@@ -261,21 +274,22 @@ class Smooth(Node):
                 if now - s.blocked_since > 1.5:
                     left = max(ray(math.radians(a)) for a in (45, 60, 75, 90))
                     right = max(ray(math.radians(-a)) for a in (45, 60, 75, 90))
-                    s.spin = 1.0 if left >= right else -1.0; s.spin_t = now; s.blocked_since = None
+                    s.blocked_since = None
+                    if room: s.spin = 1.0 if left >= right else -1.0; s.spin_t = now
+                    elif s.ray(0.0, pts, -1) > STOP_M: s.bump_t = now - 0.6; s.ev("dead end, no room to turn: backing out"); why = "backoff"
             elif cl < 0.30 and ahead < 0.45:
                 why = "no gap"; s.blocked_since = s.blocked_since or now
                 if now - s.blocked_since > 1.5:
-                    s.spin = 1.0 if d >= 0 else -1.0; s.spin_t = now; s.blocked_since = None
-            elif mode == "wps" and want is not None and needs_face(want, getattr(s, "want_d", 9.0), TURN_R_M, FACE_DEG):
-                s.blocked_since = None; why = "face wp"   # eases to a stop, then turns in gyro-checked bursts
-                s.spin = math.copysign(1.0, want); s.spin_t = now; s.face_id = now; s.ev("face wp %.0f deg" % math.degrees(want))
+                    s.blocked_since = None
+                    if room: s.spin = 1.0 if d >= 0 else -1.0; s.spin_t = now
+                    elif s.ray(0.0, pts, -1) > STOP_M: s.bump_t = now - 0.6; s.ev("no gap, no room to turn: backing out"); why = "backoff"
             else:
                 s.blocked_since = None
                 clear = min(ahead, cl)
                 f = max(0.0, min(1.0, (clear - STOP_M) / (SLOW_M - STOP_M)))
                 tv = V_MIN + (cruise - V_MIN) * f
                 tv *= 1.0 - 0.3 * min(1.0, abs(d) / math.radians(60))
-                if want is not None and abs(want) > math.radians(100) and ahead < 0.6: tv = V_MIN
+                if want is not None and abs(want) > math.radians(SLOW_TURN_DEG): tv = V_MIN   # sharp corner: tightest arc at the slowest roll
                 tw = max(-W_MAX, min(W_MAX, W_MAX * d / math.radians(40)))
                 if mode == "raw": tw = float(s.goal.get("w", 0.0))   # calibration: fixed arc, obstacle checks still on
                 if age > COAST_S: tv = min(tv, V_MIN); why = "coast"
@@ -286,6 +300,7 @@ class Smooth(Node):
         elif tv > s.v: s.v = min(tv, s.v + ACC * dt)
         else: s.v = max(tv, s.v - DEC * dt)
         if s.spin is not None and why in ("spin", "spin pause"): s.w = tw
+        elif why == "backoff": s.w = 0.0   # back out straight
         else: s.w += max(-W_SLEW * dt, min(W_SLEW * dt, tw - s.w))
         active = mode != "stop" and (abs(s.v) > 0.005 or abs(s.w) > 0.005)
         m = Twist(); m.linear.x = s.v if active else 0.0; m.angular.z = s.w if active else 0.0
