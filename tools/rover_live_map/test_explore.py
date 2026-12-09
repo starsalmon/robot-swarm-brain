@@ -187,7 +187,7 @@ class TestEscape(unittest.TestCase):
         s.assertLess(ESC.turn_clear(pts, 1), math.radians(10)); s.assertLess(ESC.turn_clear(pts, -1), math.radians(10))   # and no turn is safe
         p = ESC.plan_escape(pts, fwd_ok=True)
         s.assertEqual(p[0], "roll"); s.assertEqual(p[1], 1); s.assertLess(p[2], 0)                  # forward on a right arc: away from the wall on the left
-        s.assertGreater(s.free(pts, p), 0.157 + 0.05)
+        s.free(pts, p); s.assertTrue(ESC.freed(pts, p[2], p[1], p[3], 0.24, 0.30))                # ends with room to turn or a clear corridor ahead
         p = ESC.plan_escape(pts, fwd_ok=False)                                                      # L8 not clear: back out on the right arc
         s.assertEqual(p[0], "roll"); s.assertEqual(p[1], -1); s.assertGreater(s.free(pts, p), 0.157 + 0.015)
 
@@ -200,6 +200,16 @@ class TestEscape(unittest.TestCase):
                 s.assertIsNotNone(p, (name, fwd)); s.free(pts, p)
         p = ESC.plan_escape(fix_pts("c_10_17_20_doorway"), True); s.assertEqual(p[:2], ("roll", 1))   # rear-left corner on the jamb: roll off forward
         p = ESC.plan_escape(fix_pts("c_10_17_12_doorway")); s.assertEqual(p[0], "turn")               # jamb behind the corner: turn left, arc is clear
+
+
+    def test_run_f_corner_front_left(s):
+        """Run f 12:13:25: a corner 3 cm inside the front-left of the footprint (corridor ahead -0.05), no turn room. The plain 0.1 m
+        back-off then spin ended against the corner three times; the plan now rolls until there is turn room or a clear corridor."""
+        for name in ("f_01_13_25", "f_01_13_31"):
+            pts = fix_pts(name); s.assertLess(corridor(pts, 1), 0.20)
+            for fwd in (False, True):
+                p = ESC.plan_escape(pts, fwd_ok=fwd); s.assertEqual(p[0], "roll"); s.free(pts, p)
+                s.assertTrue(ESC.freed(pts, p[2], p[1], p[3], 0.24, 0.30)); s.assertGreaterEqual(p[3], 0.06)
 
     def test_boxed_in_gives_up(s):
         ring = [(r * math.cos(math.radians(a)), r * math.sin(math.radians(a))) for a in range(0, 360, 2) for r in (0.16,)]

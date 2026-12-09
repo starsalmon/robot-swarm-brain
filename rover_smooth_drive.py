@@ -225,7 +225,7 @@ class Smooth(Node):
         elif now - s.bump_t < 0.6: why = "bump/stall"
         elif now - s.bump_t < 2.2 and s.ray(0.0, s.pts(), -1) > STOP_M:   # recover: ease back ~0.1 m, then spin to open side
             why = "backoff"; tv = -0.07
-            if now - s.bump_t > 2.0 and s.spin is None:
+            if now - s.bump_t > 2.0 and s.spin is None and min((math.hypot(x, y) for x, y in s.pts()), default=9.0) >= SWEEP_R:   # spin only with room (run f: spun into a corner at 0.17 m, 3 times)
                 pts = s.pts()
                 left = max(s.ray(math.radians(a), pts) for a in (45, 60, 75, 90))
                 right = max(s.ray(math.radians(-a), pts) for a in (45, 60, 75, 90))
@@ -322,9 +322,8 @@ class Smooth(Node):
         s.goal = {"mode": "stop"}; s.esc = None; s.ev("stuck: gave up (%s)" % why_s); return "stop: stuck"
 
     def pinned(s, now, pts, l8):
-        """Blocked with no room to turn: the plain straight back-off when the rear corridor is clear (as before); else a swept-footprint escape; else give up."""
+        """Blocked with no room to turn: a swept-footprint escape; else the plain straight back-off when the rear corridor is clear; else give up."""
         s.escapes = [e for e in getattr(s, "escapes", []) if now - e < 120]
-        if s.ray(0.0, pts, -1) > STOP_M: s.bump_t = now - 0.6; s.ev("no room to turn: backing out"); return "backoff"   # rear corridor clear: the plain back-off, as before
         plan = ESC.plan_escape(pts, fwd_ok=l8 is not None and l8 >= ESC_L8_M)
         if plan is not None:
             s.pin_hist.append(now)
@@ -332,6 +331,7 @@ class Smooth(Node):
             s.esc = dict(plan=plan, t0=now, last=now, done=0.0, floor=ESC.floor_of(pts)); s.gate.cancel(now)
             s.note("pinned: escape %s" % (("roll %s %.2f m %s" % ("fwd" if plan[1] > 0 else "back", plan[3], "straight" if plan[2] == 0 else "arc left" if plan[2] > 0 else "arc right")) if plan[0] == "roll" else "turn %s %.0f deg" % ("left" if plan[1] > 0 else "right", math.degrees(plan[2]))))
             return "escape"
+        if s.ray(0.0, pts, -1) > STOP_M: s.bump_t = now - 0.6; s.ev("no room to turn: backing out"); return "backoff"   # no swept plan: the plain straight back-off (rear corridor checked), as before
         return s.give_up("pinned, no clear escape")
 
     def escape_step(s, now, pts, l8):
