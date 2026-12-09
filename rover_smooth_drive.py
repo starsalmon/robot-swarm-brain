@@ -64,8 +64,9 @@ RETREAT_AFTER_S = E("RETREAT_AFTER_S", 4.0); RETREAT_M = E("RETREAT_M", 1.5); RE
 # Pinned escape (escape.py): when blocked with no room to turn (a return < SWEEP_R, e.g. a wall 0.16 m beside the front corner) and
 # the straight corridors say "blocked" both ways, pick a slow roll (back/forward, straight or on a 1.2 m arc, forward only with L8 clear) or an
 # in-place turn that the swept footprint says keeps every return at least as far as now (and >= 2 cm if farther), run it at a fixed slow
-# speed (no raised power), abort on any approach, bump/stall, stall in rotation or ESC_MAX_S. No such motion => give up ("stuck: gave up").
-ESC_BACK_V = E("ESC_BACK_V", 0.07); ESC_MAX_S = E("ESC_MAX_S", 8.0); ESC_L8_M = E("ESC_L8_M", 0.30)
+# speed (no raised power), abort on any approach, bump/stall, stall in rotation or ESC_MAX_S. No such motion, or more than ESC_MAX_PINS
+# pins in ESC_WINDOW_S => give up ("stuck: gave up"). Pins have their own budget, separate from the turn-blocked/spin-stuck one.
+ESC_MAX_PINS = E("ESC_MAX_PINS", 4); ESC_WINDOW_S = E("ESC_WINDOW_S", 90.0); ESC_BACK_V = E("ESC_BACK_V", 0.07); ESC_MAX_S = E("ESC_MAX_S", 8.0); ESC_L8_M = E("ESC_L8_M", 0.30)
 KEEPOUT_FILE = E("KEEPOUT_FILE", "")   # no-go zones in the map frame (virtual walls); "" = none
 
 
@@ -78,7 +79,7 @@ class Smooth(Node):
         super().__init__("rover_smooth_drive")
         s.scan = None; s.t_scan = -1e9; s.cols = None; s.t_cols = -1e9; s.bump_t = -1e9
         s.v = 0.0; s.w = 0.0; s.d_prev = 0.0; s.goal = {"mode": "stop"}; s.goal_mt = 0
-        s.esc = None; s.spin = None; s.spin_t = -1e9; s.turn_id = None; s.sp_near = 9.0; s.blocked_since = None; s.why = ""; s.odo = 0.0; s.last_xy = None; s.events = []
+        s.esc = None; s.pin_hist = []; s.spin = None; s.spin_t = -1e9; s.turn_id = None; s.sp_near = 9.0; s.blocked_since = None; s.why = ""; s.odo = 0.0; s.last_xy = None; s.events = []
         q = qos_profile_sensor_data
         s.create_subscription(LaserScan, "/rover/scan", s.on_scan, q)
         s.create_subscription(Float32MultiArray, "/rover/tof/l8_cols", s.on_cols, q)
@@ -326,8 +327,8 @@ class Smooth(Node):
         if s.ray(0.0, pts, -1) > STOP_M: s.bump_t = now - 0.6; s.ev("no room to turn: backing out"); return "backoff"   # rear corridor clear: the plain back-off, as before
         plan = ESC.plan_escape(pts, fwd_ok=l8 is not None and l8 >= ESC_L8_M)
         if plan is not None:
-            s.escapes.append(now)
-            if len(s.escapes) > 2: return s.give_up("pinned, repeated")
+            s.pin_hist.append(now)
+            if len(s.pin_hist) > ESC_MAX_PINS: return s.give_up("pinned, repeated")
             s.esc = dict(plan=plan, t0=now, last=now, done=0.0, floor=ESC.floor_of(pts)); s.gate.cancel(now)
             s.note("pinned: escape %s" % (("roll %s %.2f m %s" % ("fwd" if plan[1] > 0 else "back", plan[3], "straight" if plan[2] == 0 else "arc left" if plan[2] > 0 else "arc right")) if plan[0] == "roll" else "turn %s %.0f deg" % ("left" if plan[1] > 0 else "right", math.degrees(plan[2]))))
             return "escape"

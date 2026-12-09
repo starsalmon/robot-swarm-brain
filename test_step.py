@@ -17,7 +17,7 @@ def setup(pose, wps, walls):
     n.pose = lambda: pose; n.pose_age = 0.0
     n.scan = scan(walls); n.cols = [1.5] * 8
     n.goal = {"mode": "wps", "wps": [list(w) for w in wps], "v": 0.1}; n.goal_mt = 1e18   # read_goal sees no newer file
-    n.esc = None; n.escapes = []; n.spin = None; n.blocked_since = None; n.v = 0.0; n.w = 0.0; n.imu_ok = True; n.imu_ok_t = time.monotonic() - 5; n.bump_t = -1e9
+    n.esc = None; n.escapes = []; n.pin_hist = []; n.spin = None; n.blocked_since = None; n.v = 0.0; n.w = 0.0; n.imu_ok = True; n.imu_ok_t = time.monotonic() - 5; n.bump_t = -1e9
 def run(sec, pose=None, walls=None):
     out.clear(); t0 = time.monotonic()
     while time.monotonic() - t0 < sec:
@@ -33,6 +33,10 @@ assert sum(1 for w in tw if abs(w) > 0.05) > 0.9 * len(tw), "turn has gaps"; ass
 setup((0, 0, 0.0), [(-3, 0.1)], open_); run(1.0)
 n.scan = scan(lambda a: 0.15 if 80 < a < 100 else 4.0); o = run(1.5); print("wall in swing:", o[:2], o[-1], n.events[-2:])
 assert any(v < -0.01 for v, w in o) or all(abs(w) < 0.01 for v, w in o), "should back out or stop turning"
+# 3b. run e: two earlier pin escapes within the window must not eat the turn-blocked budget (the first swing_blocked then gave up the run after 1.5 min)
+setup((0, 0, 0.0), [(-3, 0.1)], open_); run(1.0); n.pin_hist = [time.monotonic() - 30, time.monotonic() - 20]; n.events = []
+n.scan = scan(lambda a: 0.15 if 80 < a < 100 else 4.0); o = run(1.5); print("wall in swing after 2 pins:", n.events[-2:])
+assert not any("stuck: gave up" in e for e in n.events), n.events
 # 4. dead end, no room (everything within 0.18 m ahead), rear clear: no exception
 setup((0, 0, 0.0), [(3, 0)], lambda a: 0.17 if abs(a) < 60 else 2.0); o = run(3.0); print("dead end:", o[-1], n.events[-2:])
 # 5. dead end with room turns
@@ -46,7 +50,7 @@ def fixture(name):
     v = FIX[name]; m = LaserScan(); m.angle_min = v["angle_min"]; m.angle_increment = v["inc"]; m.range_min = 0.1; m.range_max = v["range_max"]
     m.ranges = [float("inf") if r is None else float(r) for r in v["ranges"]]; return m
 def pin(name, l8=1.5, wps=((3, 0),)):
-    setup((0, 0, 0.0), wps, open_); n.scan = fixture(name); n.cols = [l8] * 8; n.esc = None; n.escapes = []; n.events = []; n.gate.cancel(time.monotonic())
+    setup((0, 0, 0.0), wps, open_); n.scan = fixture(name); n.cols = [l8] * 8; n.esc = None; n.escapes = []; n.pin_hist = []; n.events = []; n.gate.cancel(time.monotonic())
 # 6. run d wedge: corridors both blocked, a wall 0.157 m on the left. After the 1.5 s block it rolls forward on a right arc (L8 clear), no exception
 pin("d_11_32_40_pinned"); o = run(4.0); print("d wedge:", o[-1], n.events[-3:])
 assert any("pinned: escape roll fwd" in e for e in n.events), n.events
@@ -62,9 +66,12 @@ pin("c_10_17_12_doorway"); o = run(2.0); print("c doorway (goal ahead):", o[-1],
 pin("c_10_17_20_doorway", wps=((-3, 0.1),)); o = run(4.0); print("c doorway (goal behind):", o[-3:], n.events[-3:]); assert all(abs(w) <= R.W_MAX + 1e-9 for v, w in o), "no in-place turn into the jamb"
 # jammed with the rear corridor blocked too (10:18:20): escapes or gives up cleanly, slow, no exception
 pin("c_10_18_20_pinned"); o = run(5.0); print("c pinned:", o[-1], n.events[-3:]); assert max(abs(v) for v, w in o) <= R.ESC_BACK_V + 1e-9 and max(abs(w) for v, w in o) <= R.W_MAX + 1e-9
+# 8b. the pin budget itself: more than ESC_MAX_PINS pins in the window gives up cleanly
+pin("d_11_32_40_pinned"); n.pin_hist = [time.monotonic() - 10 * i for i in range(1, R.ESC_MAX_PINS + 1)]; o = run(3.0)
+print("pin budget spent:", o[-1], n.events[-2:]); assert any("stuck: gave up (pinned, repeated)" in e for e in n.events), n.events
 # 9. boxed in all round (returns 0.16 m on a ring): gives up cleanly: goal stop, no motion, no grinding
 ring = LaserScan(); ring.angle_min = -math.pi; ring.angle_increment = math.radians(1); ring.range_min = 0.1; ring.range_max = 8.0; ring.ranges = [0.16] * 360
-setup((0, 0, 0.0), [(3, 0)], open_); n.scan = ring; n.esc = None; n.escapes = []; n.events = []; o = run(4.0)
+setup((0, 0, 0.0), [(3, 0)], open_); n.scan = ring; n.esc = None; n.escapes = []; n.pin_hist = []; n.events = []; o = run(4.0)
 print("boxed in:", o[-1], n.events[-2:]); assert any("stuck: gave up" in e for e in n.events), n.events; assert n.goal.get("mode") == "stop" and all(abs(v) < 1e-9 and abs(w) < 1e-9 for v, w in o[-5:])
 # 10. kinematic world: wall 0.157 m to the left (x all along), goal ahead. Rover must escape the pin without the body ever getting closer to the wall than the model
 #     allows, and then be free to turn/roll (closest return >= SWEEP_R) or have given up; run end to end through Smooth.step().
@@ -80,7 +87,7 @@ def world_scan(x, y, th, segs):
         rr.append(best)
     m.ranges = rr; return m
 def sim(sec, pose, segs, wps, l8=1.5):
-    x, y, th = pose; setup((x, y, th), wps, open_); n.esc = None; n.escapes = []; n.events = []; n.gz = 0.0; log = []
+    x, y, th = pose; setup((x, y, th), wps, open_); n.esc = None; n.escapes = []; n.pin_hist = []; n.events = []; n.gz = 0.0; log = []
     t0 = time.monotonic(); n.cols = [l8] * 8; worst = 9.0
     while time.monotonic() - t0 < sec:
         n.pose = lambda: (x, y, th); n.scan = world_scan(x, y, th, segs); n.t_scan = n.t_cols = n.t_imu = time.monotonic(); out.clear(); n.step()
