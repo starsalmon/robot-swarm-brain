@@ -41,3 +41,5 @@ Stop-start bursts smeared the map, so live mapping now uses a continuous control
 - `rover_smooth_drive.py` pauses on IMU gaps (>0.5 s or imu_ok false) and resumes 1 s after recovery; in-place turns are continuous and capped at 0.6 rad/s on the gyro so scan matching keeps up.
 - `rover_map_guard.py` stops Rover (STOP + GUARD_TRIP) if SLAM and gyro yaw deltas disagree by >25 deg over 4 s; autosave stops once tripped.
 - `./smooth_map_run.sh NAME MINUTES` = fresh SLAM, smooth controller, guard, rosbag (/data/swarm/logs/bags), autosave every 240 s, steer. `./smooth_end.sh` tears it all down.
+
+- `linklog.py` (run inside `rover-lidar-slam` next to a mapping run): one JSON line per second to `/tmp/linklog.jsonl` with, per board, BSSID / RSSI / channel / roams / disconnects (drive board from `/rover/drive_diag`, ProS3 from `/rover/tof/wifi`, cam from `GET /status`, RSSI only), plus ages of L8, scan, IMU gap, wheel ticks and the map pose. Pair it with `ping -D -i 0.5 192.168.3.<board>` per board to tie link drops to position and AP.
