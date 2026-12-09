@@ -89,24 +89,41 @@ ROLL_CAP_M = 0.35                              # longest single escape roll
 TURN_DEEP_M = 0.03; MIN_ROLL_M = 0.10; MIN_TURN_DEG = 20.0; GAIN_M = 0.02
 
 
-def plan_escape(pts, fwd_ok=False, room_m=0.20):
+def ahead_after(pts, kappa, sign, l):
+    """Forward corridor clearance (m from the nose, as the controller's ray(0)) once the body has rolled l metres."""
+    th, tx, ty = _pose_after(kappa, sign, l); best = 3.0
+    for x, y in pts:
+        xx, yy = _moved(x, y, th, tx, ty)
+        if xx > 0 and abs(yy) < HALF_W: best = min(best, xx - NOSE)
+    return best
+
+
+def freed(pts, kappa, sign, l, room_m, free_ahead):
+    """Controller is free again after the roll: room to turn (closest return >= room_m + 2 cm) or a clear forward corridor."""
+    return closest_after(pts, kappa, sign, l) >= room_m + 0.02 or ahead_after(pts, kappa, sign, l) >= free_ahead
+
+
+def plan_escape(pts, fwd_ok=False, room_m=0.24, free_ahead=0.30):   # room_m: turn room wanted (SWEEP_R 0.20 + margin)
     """Best slow escape for a pinned body, or None (give up cleanly). Every candidate is swept against the footprint:
-    straight back, back on a left/right arc and (only when the L8 ToF is clear, fwd_ok) forward on the same arcs, each
-    trimmed to the length that puts the closest return farthest from the lidar (>= room_m is room to turn); a roll must
-    gain GAIN_M over now. With no roll that gains, an in-place turn each way (the one with more clear arc, >= MIN_TURN_DEG).
+    straight back, back on a left/right arc and (only when the L8 ToF is clear, fwd_ok) forward on the same arcs.
+    1. A roll that leaves the controller free (room to turn, or a clear forward corridor: e.g. rolling past an object that sits
+       beside the front corner), at its shortest such length (>= 6 cm), shortest first.
+    2. Else a roll that at least gains GAIN_M of clearance (longest useful length, >= MIN_ROLL_M), best clearance first.
+    3. Else an in-place turn (the direction with more clear arc, >= MIN_TURN_DEG).  4. Else None.
     Returns ('roll', sign, kappa, metres) | ('turn', direction, radians) | None."""
-    now = min((math.hypot(x, y) for x, y in pts), default=9.0); floor = floor_of(pts); cands = []
-    for sign in ((-1, 1) if fwd_ok else (-1,)):
+    now = min((math.hypot(x, y) for x, y in pts), default=9.0); floor = floor_of(pts); cands = []; gains = []
+    for sign in ((1, -1) if fwd_ok else (-1,)):
         for k in (0.0, ARC_K, -ARC_K):
-            lmax = roll_clear(pts, sign, k, ROLL_CAP_M, floor); best = (now, 0.0); n = 0
+            lmax = roll_clear(pts, sign, k, ROLL_CAP_M, floor); best = (now, 0.0); n = 0; done = False
             while (n + 1) * STEP_M <= lmax + 1e-9:
-                n += 1; c = closest_after(pts, k, sign, n * STEP_M)
-                if c > best[0] + 1e-9: best = (c, n * STEP_M)
-                if c >= room_m + 0.02: break
-            if best[1] >= MIN_ROLL_M and best[0] >= now + GAIN_M: cands.append((min(best[0], room_m + 0.02), -best[1], ("roll", sign, k, best[1])))
-    if cands: return max(cands)[2]
+                n += 1; l = n * STEP_M; c = closest_after(pts, k, sign, l)
+                if c > best[0] + 1e-9: best = (c, l)
+                if l >= 0.06 and freed(pts, k, sign, l, room_m, free_ahead): cands.append((l, -sign, abs(k), ("roll", sign, k, l))); done = True; break
+            if not done and best[1] >= MIN_ROLL_M and best[0] >= now + GAIN_M: gains.append((min(best[0], room_m + 0.02), -best[1], ("roll", sign, k, best[1])))
+    if cands: return min(cands)[3]
+    if gains: return max(gains)[2]
     if floor < -TURN_DEEP_M - TOL: return None       # already deep inside the footprint model (e.g. boxed in): never rotate, give up
-    turns = [(turn_clear(pts, d, 120.0, floor), d) for d in (1, -1)]; a, d = max(turns)
+    a, d = max((turn_clear(pts, d, 120.0, floor), d) for d in (1, -1))
     return ("turn", float(d), min(a, math.radians(60))) if a >= math.radians(MIN_TURN_DEG) else None
 
 
