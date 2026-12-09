@@ -113,7 +113,13 @@ docker cp $R/tools/rover_live_map/keepout.py rover-lidar-slam:/tmp/keepout.py; d
 [ -n "$KEEPOUT" ] && docker cp "$R/$KEEPOUT" rover-lidar-slam:/tmp/keepout.json && echo "keep-out zones: $KEEPOUT"
 docker exec -d rover-lidar-slam bash -lc "source /opt/ros/jazzy/setup.bash; python3 /tmp/mpose.py"
 docker cp $R/tools/rover_live_map/wifimon.py rover-lidar-slam:/tmp/wifimon.py; docker exec rover-lidar-slam pkill -f "python3 /tmp/wifimon.py"; docker exec rover-lidar-slam rm -f /tmp/wifimon.jsonl; docker exec -d rover-lidar-slam bash -lc "source /opt/ros/jazzy/setup.bash; python3 /tmp/wifimon.py"
-pkill -f "ping -D -i 0.2 192.168.3.71" 2>/dev/null; nohup ping -D -i 0.2 192.168.3.71 > $S/ping_${NAME}.txt 2>&1 &
+pkill -f "ping -D -i 0.2 192.168.3.(71|241|130)" 2>/dev/null; nohup ping -D -i 0.2 192.168.3.71 > $S/ping_${NAME}.txt 2>&1 &
+nohup ping -D -i 0.2 192.168.3.241 > $S/ping241_${NAME}.txt 2>&1 &
+nohup ping -D -i 0.2 192.168.3.130 > $S/ping130_${NAME}.txt 2>&1 &
+# Per-board link log (AP/BSSID, RSSI, roams incl. link-quality roams, frame ages, map pose) at 1 Hz;
+# smooth_end.sh copies it to $S/linklog_${NAME}.jsonl.
+docker cp $R/tools/rover_live_map/linklog.py rover-lidar-slam:/tmp/linklog.py; docker exec rover-lidar-slam pkill -f "python3 /tmp/linklog[.]py"; docker exec rover-lidar-slam rm -f /tmp/linklog.jsonl; echo "$NAME" > $S/linklog.name
+docker exec -d rover-lidar-slam bash -lc "source /opt/ros/jazzy/setup.bash; python3 /tmp/linklog.py /tmp/linklog.jsonl"
 docker rm -f rover-bag rover-guard >/dev/null 2>&1
 docker run -d --name rover-bag --network host -e ROS_DOMAIN_ID=0 -e FASTRTPS_DEFAULT_PROFILES_FILE=/opt/fleet/fastdds_udp.xml \
   -v $R:/opt/fleet:ro -v /data/swarm/logs:/logs ros:jazzy-ros-base bash -c "source /opt/ros/jazzy/setup.bash && exec ros2 bag record -s sqlite3 --qos-profile-overrides-path /opt/fleet/maps/lidar/bag_qos.yaml -o /logs/bags/${NAME}_$(date +%H%M) /rover/scan_sync /rover/scan /imu/data /rover/imu/stamped /rover/odom/wheel /odometry/filtered /tf /tf_static /cmd_vel /rover/odom/imu_ok /rover/bump /rover/stall /rover/drive_diag /rover/tof/wifi" >/dev/null
