@@ -73,6 +73,14 @@ print("pin budget spent:", o[-1], n.events[-2:]); assert any("goal failed: pinne
 pin("f_01_13_25", l8=1.2, wps=((-3, 0.1),)); o = run(4.5); print("f corner:", o[-1], n.events[-3:])
 assert any("pinned: escape roll" in e for e in n.events), n.events; assert not any("goal failed" in e for e in n.events), n.events
 assert all(abs(w) <= R.W_MAX + 1e-9 and abs(v) <= R.ESC_BACK_V + 1e-9 for v, w in o), "slow rolls only, no spin into the corner"
+# 8d. run k end (16:40:35): rear-right return 0.114 m (deep in the model), ahead 0.20, L8 0.20 m. Used to give up ("pinned, no clear escape") and end the run;
+# now it must reverse/rotate: a swept in-place turn at the escape speed, no goal failure, and the turn really commands rotation
+for l8 in (0.20, 1.5):
+    pin("k_16_40_35_pinned", l8=l8); o = run(4.0); print("k end pin, L8 %.2f:" % l8, o[-1], n.events[-3:])
+    assert any("pinned: escape" in e for e in n.events) and not any("goal failed" in e for e in n.events), n.events; assert n.fails == 0
+    mv = [(v, w) for v, w in o if abs(v) > 0.01 or abs(w) > 0.01]; assert mv, "must move"
+    assert max(abs(v) for v, w in o) <= R.V_MIN + 1e-9 and max(abs(w) for v, w in o) <= R.SPIN_W + 1e-9, "slow"
+    if l8 < R.ESC_L8_M: assert all(v <= 1e-9 for v, w in o) and any(abs(w) > 0.01 for v, w in o), "L8 close: no forward roll, rotates in place"
 # 9. boxed in all round (returns 0.16 m on a ring): gives up cleanly: goal stop, no motion, no grinding
 ring = LaserScan(); ring.angle_min = -math.pi; ring.angle_increment = math.radians(1); ring.range_min = 0.1; ring.range_max = 8.0; ring.ranges = [0.16] * 360
 setup((0, 0, 0.0), [(3, 0)], open_); n.scan = ring; n.esc = None; n.escapes = []; n.pin_hist = []; n.events = []; o = run(4.0)
@@ -116,6 +124,15 @@ corner = [(0.085, 0.14, 0.45, 0.50), (0.085, 0.14, -0.40, 0.30)]
 p, log = sim(24.0, (0.0, 0.0, 0.0), corner, [(-3, 0.1)], l8=1.2)
 print("kinematic corner pin: end", [round(v, 2) for v in p], n.events[-4:]); assert not any("goal failed" in e for e in n.events), n.events
 assert any("pinned: escape roll" in e for e in n.events); assert math.hypot(p[0], p[1]) > 0.5, "got away from the corner"
+# 12b. kinematic world built from the run k end scan itself (16:40:35: wall 0.114 m to the rear-right, deep in the model; L8 0.20 m): Rover must rotate / roll
+# free under the real controller, with no goal failure, and be free (turn room) at the end. Walls = polyline through the scan's returns.
+kv = FIX["k_16_40_35_pinned"]; kp = ESC.scan_points(kv["angle_min"], kv["inc"], kv["ranges"], rmax=3.0)
+ksegs = [(a[0], a[1], b[0], b[1]) for a, b in zip(kp, kp[1:]) if math.hypot(a[0] - b[0], a[1] - b[1]) < 0.15]
+p, log = sim(30.0, (0.0, 0.0, 0.0), ksegs, [(3, 0)], l8=0.20)
+rot = sum(abs(w) for v, w in log) > 0.5; print("kinematic k end: end", [round(v, 2) for v in p], n.events[-4:], "moved/turned:", rot)
+assert not any("goal failed: pinned, no clear escape" in e for e in n.events), n.events
+assert any("pinned: escape turn" in e or "pinned: escape roll" in e for e in n.events), n.events
+assert abs(p[2]) > 0.05 or math.hypot(p[0], p[1]) > 0.05, "moved or turned away from the wall"
 # 13. run g: turn blocked repeatedly (3 in 120 s) fails the GOAL (not the run): held stopped on that goal, status carries fails, a different goal resumes with fresh budgets
 setup((0, 0, 0.0), [(-3, 0.1)], open_); run(1.0); n.escapes = [time.monotonic() - 40, time.monotonic() - 20]; n.pin_hist = [time.monotonic() - 10]; n.events = []
 n.scan = scan(lambda a: 0.15 if 80 < a < 100 else 4.0); o = run(2.0); print("g: third turn blocked:", n.events[-3:], n.fails, n.goal.get("mode"))

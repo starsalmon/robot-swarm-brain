@@ -197,7 +197,7 @@ class TestEscape(unittest.TestCase):
             pts = fix_pts(name)
             for fwd in (False, True):
                 p = ESC.plan_escape(pts, fwd_ok=fwd)
-                if name == "c_10_17_20_doorway" and not fwd: s.assertIsNone(p); continue   # jamb behind, deep in contact, no forward allowed: give up, never rotate
+                if name == "c_10_17_20_doorway" and not fwd: s.assertIsNone(p); continue   # jamb behind, deep in contact, rotation drags it (gain < 0), no forward allowed: give up, never rotate
                 s.assertIsNotNone(p, (name, fwd)); s.free(pts, p)
         p = ESC.plan_escape(fix_pts("c_10_17_20_doorway"), True); s.assertEqual(p[:2], ("roll", 1))   # rear-left corner on the jamb: roll off forward
         p = ESC.plan_escape(fix_pts("c_10_17_12_doorway")); s.assertEqual(p[0], "turn")               # jamb behind the corner: turn left, arc is clear
@@ -211,6 +211,18 @@ class TestEscape(unittest.TestCase):
             for fwd in (False, True):
                 p = ESC.plan_escape(pts, fwd_ok=fwd); s.assertEqual(p[0], "roll"); s.free(pts, p)
                 s.assertTrue(ESC.freed(pts, p[2], p[1], p[3], 0.24, 0.30)); s.assertGreaterEqual(p[3], 0.06)
+
+    def test_run_k_end_never_a_false_pin(s):
+        """Run k 16:40:29-16:41:19 (human: Rover was not pinned, it could reverse or rotate). Rear-right return 0.114 m from the lidar (deep in the
+        footprint model, rear corridor -0.11), ahead 0.20 m, L8 0.20 m (no forward roll). The old plan gave up ('deep in the model: never rotate') for
+        45 s and ended the run; the sweep says 120 deg of rotation either way keeps every return at least as far as now, and turning left frees the
+        body by 6 cm, so it must turn left. A ring that rotation drags along, or the c jamb, gain nothing and still give up."""
+        for name in ("k_16_40_29", "k_16_40_35_pinned"):
+            pts = fix_pts(name); s.assertLess(corridor(pts, -1), 0.0); s.assertLess(ESC.floor_of(pts), -0.05)   # deep, rear corridor blocked
+            s.assertGreater(ESC.turn_clear(pts, 1, 120.0), math.radians(100)); s.assertGreater(ESC.turn_clear(pts, -1, 120.0), math.radians(100))
+            for fwd in (False, True):
+                p = ESC.plan_escape(pts, fwd_ok=fwd); s.assertIsNotNone(p, (name, fwd)); s.free(pts, p)
+            p = ESC.plan_escape(pts, fwd_ok=False); s.assertEqual(p[0], "turn"); s.assertEqual(p[1], 1.0); s.assertGreaterEqual(p[2], math.radians(ESC.MIN_TURN_DEG)); s.assertGreaterEqual(ESC.turn_gain(pts, 1, p[2]), ESC.GAIN_M)
 
     def test_boxed_in_gives_up(s):
         ring = [(r * math.cos(math.radians(a)), r * math.sin(math.radians(a))) for a in range(0, 360, 2) for r in (0.16,)]

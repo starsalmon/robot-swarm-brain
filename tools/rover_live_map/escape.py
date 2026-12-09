@@ -103,13 +103,24 @@ def freed(pts, kappa, sign, l, room_m, free_ahead):
     return closest_after(pts, kappa, sign, l) >= room_m + 0.02 or ahead_after(pts, kappa, sign, l) >= free_ahead
 
 
+def turn_gain(pts, direction, rad):
+    """Clearance gained by rotating in place rad radians (direction +1 left, -1 right): closest sdf of the near returns after, minus now."""
+    p0 = near_points(pts)
+    if not p0: return 0.0
+    c, s = math.cos(direction * rad), math.sin(direction * rad)
+    return min(sdf(c * x + s * y, -s * x + c * y) for x, y, _ in p0) - min(d for _, _, d in p0)
+
+
 def plan_escape(pts, fwd_ok=False, room_m=0.24, free_ahead=0.30):   # room_m: turn room wanted (SWEEP_R 0.20 + margin)
     """Best slow escape for a pinned body, or None (give up cleanly). Every candidate is swept against the footprint:
     straight back, back on a left/right arc and (only when the L8 ToF is clear, fwd_ok) forward on the same arcs.
     1. A roll that leaves the controller free (room to turn, or a clear forward corridor: e.g. rolling past an object that sits
        beside the front corner), at its shortest such length (>= 6 cm), shortest first.
     2. Else a roll that at least gains GAIN_M of clearance (longest useful length, >= MIN_ROLL_M), best clearance first.
-    3. Else an in-place turn (the direction with more clear arc, >= MIN_TURN_DEG).  4. Else None.
+    3. Else an in-place turn the sweep allows (>= MIN_TURN_DEG; the direction that gains the most clearance, then the more clear arc). With the body
+       already deep in contact (overlapping a return by > TURN_DEEP_M in the model) the turn must also free it (gain >= GAIN_M): rotating one way
+       moves the touching wall away from the footprint (run k end: +6 cm), whereas a ring or a jamb that rotation drags along gains nothing.
+       The controller aborts a turn on no rotation, approach, bump or stall.  4. Else None: boxed in, no safe roll or turn exists.
     Returns ('roll', sign, kappa, metres) | ('turn', direction, radians) | None."""
     now = min((math.hypot(x, y) for x, y in pts), default=9.0); floor = floor_of(pts); cands = []; gains = []
     for sign in ((1, -1) if fwd_ok else (-1,)):
@@ -122,9 +133,15 @@ def plan_escape(pts, fwd_ok=False, room_m=0.24, free_ahead=0.30):   # room_m: tu
             if not done and best[1] >= MIN_ROLL_M and best[0] >= now + GAIN_M: gains.append((min(best[0], room_m + 0.02), -best[1], ("roll", sign, k, best[1])))
     if cands: return min(cands)[3]
     if gains: return max(gains)[2]
-    if floor < -TURN_DEEP_M - TOL: return None       # already deep inside the footprint model (e.g. boxed in): never rotate, give up
-    a, d = max((turn_clear(pts, d, 120.0, floor), d) for d in (1, -1))
-    return ("turn", float(d), min(a, math.radians(60))) if a >= math.radians(MIN_TURN_DEG) else None
+    best = None                                       # in-place turn: tried whenever the swept footprint allows it (a body already in contact
+    for d in (1, -1):                                 # with a wall can still rotate: no return ever gets closer than it is now), never given up on
+        a = min(turn_clear(pts, d, 120.0, floor), math.radians(60))
+        if a < math.radians(MIN_TURN_DEG): continue
+        g = turn_gain(pts, d, a)
+        if floor < -TURN_DEEP_M - TOL and g < GAIN_M: continue   # in contact (deep in the model): turn only the way that really frees the body
+        key = (round(g / 0.005), a, d)
+        if best is None or key > best[0]: best = (key, d, a)
+    return ("turn", float(best[1]), best[2]) if best is not None else None
 
 
 def scan_points(angle_min, inc, ranges, rmax=8.0, self_m=0.12):
