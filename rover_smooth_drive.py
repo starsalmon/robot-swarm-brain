@@ -65,7 +65,8 @@ RETREAT_AFTER_S = E("RETREAT_AFTER_S", 4.0); RETREAT_M = E("RETREAT_M", 1.5); RE
 # the straight corridors say "blocked" both ways, pick a slow roll (back/forward, straight or on a 1.2 m arc, forward only with L8 clear) or an
 # in-place turn that the swept footprint says keeps every return at least as far as now (and >= 2 cm if farther), run it at a fixed slow
 # speed (no raised power), abort on any approach, bump/stall, stall in rotation or ESC_MAX_S. No such motion, or more than ESC_MAX_PINS
-# pins in ESC_WINDOW_S => give up ("stuck: gave up"). Pins have their own budget, separate from the turn-blocked/spin-stuck one.
+# pins in ESC_WINDOW_S => the goal fails (status fails +1, "goal failed"): stopped until steer.py sends another goal. Pins have their own budget, separate from the turn-blocked/spin-stuck one.
+STALL_N = E("STALL_N", 6); STALL_S = E("STALL_S", 45.0); STALL_MOVE_M = E("STALL_MOVE_M", 0.3)   # STALL_N bump/stall events (>= 1 s apart) within STALL_S without Rover moving STALL_MOVE_M: the goal fails
 ESC_MAX_PINS = E("ESC_MAX_PINS", 4); ESC_WINDOW_S = E("ESC_WINDOW_S", 90.0); ESC_BACK_V = E("ESC_BACK_V", 0.07); ESC_MAX_S = E("ESC_MAX_S", 8.0); ESC_L8_M = E("ESC_L8_M", 0.30)
 KEEPOUT_FILE = E("KEEPOUT_FILE", "")   # no-go zones in the map frame (virtual walls); "" = none
 
@@ -79,7 +80,7 @@ class Smooth(Node):
         super().__init__("rover_smooth_drive")
         s.scan = None; s.t_scan = -1e9; s.cols = None; s.t_cols = -1e9; s.bump_t = -1e9
         s.v = 0.0; s.w = 0.0; s.d_prev = 0.0; s.goal = {"mode": "stop"}; s.goal_mt = 0
-        s.esc = None; s.pin_hist = []; s.spin = None; s.spin_t = -1e9; s.turn_id = None; s.sp_near = 9.0; s.blocked_since = None; s.why = ""; s.odo = 0.0; s.last_xy = None; s.events = []
+        s.esc = None; s.pin_hist = []; s.fails = 0; s.fail_why = ""; s.fail_mt = None; s.fail_tip = None; s.spin = None; s.spin_t = -1e9; s.turn_id = None; s.sp_near = 9.0; s.blocked_since = None; s.why = ""; s.odo = 0.0; s.last_xy = None; s.events = []
         q = qos_profile_sensor_data
         s.create_subscription(LaserScan, "/rover/scan", s.on_scan, q)
         s.create_subscription(Float32MultiArray, "/rover/tof/l8_cols", s.on_cols, q)
@@ -112,7 +113,11 @@ class Smooth(Node):
     def on_scan(s, m): s.scan = m; s.t_scan = time.monotonic()
     def on_cols(s, m): s.cols = list(m.data); s.t_cols = time.monotonic(); s.l8_stale_ev = False
     def note(s, k): s.events = (s.events + [time.strftime("%H:%M:%S ") + k])[-10:]   # status event only: ev() also starts the bump recovery
-    def ev(s, k): s.bump_t = time.monotonic(); s.events = (s.events + [time.strftime("%H:%M:%S ") + k])[-10:]
+    def ev(s, k):
+        if k in ("bump", "stall"):
+            pz = getattr(s, "pose_last", None); h = getattr(s, "hit_hist", []); tn = time.monotonic()
+            if not h or tn - h[-1][0] >= 1.0: s.hit_hist = (h + [(tn, pz[0] if pz else 0.0, pz[1] if pz else 0.0)])[-12:]
+        s.bump_t = time.monotonic(); s.events = (s.events + [time.strftime("%H:%M:%S ") + k])[-10:]
 
     def pose(s):
         try:
@@ -207,6 +212,7 @@ class Smooth(Node):
         mode = s.goal.get("mode", "stop"); cruise = float(s.goal.get("v", CRUISE))
         age = now - s.t_scan; tv = 0.0; tw = 0.0; why = ""
         if mode == "stop": why = "goal stop"
+        elif s.stall_budget(now): why = s.fail_goal("stalled repeatedly")
         elif s.cols is None or time.monotonic() - s.t_cols > L8_STALE_S:
             why = "stop: l8 stale"
             if not getattr(s, "l8_stale_ev", False): s.ev("l8 stale"); s.l8_stale_ev = True
@@ -233,6 +239,7 @@ class Smooth(Node):
         elif age > STALE_S: why = f"lidar stale {age:.1f}s"
         elif mode == "wps" and not s.goal.get("wps"): why = "wps done"
         elif mode in ("wps", "heading") and (p is None or getattr(s, "pose_age", 0.0) > 2.0): why = "stop: no map pose (slam?)"
+        elif s.failed_hold(): why = "stop: goal failed"   # waiting for steer to give another goal
         else:
             pts = s.pts(); want = s.want_rel(p)
             # keep-out zones are virtual walls (lidar sees straight through glass); skipped if already inside one so it can leave
@@ -267,7 +274,7 @@ class Smooth(Node):
                 if near >= SWEEP_R: s.sp_near = min(s.sp_near, near)
                 if swing_blocked(near, s.sp_near, SWEEP_R):                       # stop turning before a corner catches it (run c wedged on a door jamb)
                     s.spin = None; s.gate.cancel(now); s.escapes = [e for e in getattr(s, "escapes", []) if now - e < 120] + [now]
-                    if len(s.escapes) > 2: s.goal = {"mode": "stop"}; s.ev("stuck: gave up"); why = "stop: stuck"
+                    if len(s.escapes) > 2: why = s.fail_goal("turn blocked repeatedly")
                     else: s.bump_t = now - 0.6; s.ev("turn blocked (%.2f m): backing out" % near); why = "backoff"
                 elif is_goal:
                     if not s.gate.turning(): s.spin = None
@@ -275,7 +282,7 @@ class Smooth(Node):
                 elif ahead > 0.6 or (now - s.spin_t) > 15: s.spin = None
                 if s.spin is not None and now - s.spin_t > SPIN_ESCAPE_S and s.sp_rot < 0.35:   # wedged even at full power: back out
                     s.spin = None; s.gate.cancel(now); s.escapes = [e for e in getattr(s, "escapes", []) if now - e < 120] + [now]
-                    if len(s.escapes) > 2: s.goal = {"mode": "stop"}; s.ev("stuck: gave up"); why = "stop: stuck"
+                    if len(s.escapes) > 2: why = s.fail_goal("spin stuck repeatedly")
                     else: s.bump_t = now - 0.6; s.ev("spin stuck: backing out"); why = "backoff"
             elif ahead < STOP_M or (l8 is not None and l8 < L8_STOP_M):
                 why = f"stop: ahead {ahead:.2f}" + (f" l8 {l8:.2f}" if l8 else "")
@@ -318,8 +325,30 @@ class Smooth(Node):
         if not active: s.w = 0.0
         s.pcmd.publish(m); b = Bool(); b.data = mode != "stop"; s.pses.publish(b); s.why = why; s.pose_last = p   # session steady for the whole run: the drive board beeps on every session edge
 
-    def give_up(s, why_s):
-        s.goal = {"mode": "stop"}; s.esc = None; s.ev("stuck: gave up (%s)" % why_s); return "stop: stuck"
+    def fail_goal(s, why_s):
+        """Repeated turn-blocked / no safe escape: this goal failed, not the run. Stop (safe), forget the escape state and budgets,
+        count it in status `fails` for steer.py (blacklists the goal and its area, plans another); held stopped until a different
+        goal is written. Every obstacle check stays in force when the next goal starts."""
+        now = time.monotonic(); g = s.goal; w = g.get("wps") or []
+        s.fails += 1; s.fail_why = why_s; s.fail_mt = s.goal_mt; s.fail_tip = tuple(w[-1]) if g.get("mode") == "wps" and w else None
+        s.esc = None; s.spin = None; s.turn_id = None; s.gate.cancel(now); s.escapes = []; s.pin_hist = []; s.blocked_since = None
+        s.note("goal failed: %s" % why_s); return "stop: goal failed"
+
+    def stall_budget(s, now):
+        """STALL_N bump/stall events within STALL_S that never took Rover more than STALL_MOVE_M apart: it keeps pushing into contact (a spin or
+        turn the footprint model called clear, but the robot touches): fail the goal rather than grind (run: spin -> stall -> spin ... for minutes)."""
+        h = s.hit_hist = [q for q in getattr(s, "hit_hist", []) if now - q[0] < STALL_S]
+        if len(h) < STALL_N: return False
+        if max(math.hypot(q[1] - h[-1][1], q[2] - h[-1][2]) for q in h) > STALL_MOVE_M: return False
+        s.hit_hist = []; return True
+
+    def failed_hold(s):
+        """True while the goal file still holds the failed goal (same file version, or a re-sent goal ending within 0.8 m of it)."""
+        if s.fail_mt is None: return False
+        if s.goal_mt == s.fail_mt: return True
+        w = s.goal.get("wps") or []
+        if s.goal.get("mode") == "wps" and s.fail_tip is not None and w and math.hypot(w[-1][0] - s.fail_tip[0], w[-1][1] - s.fail_tip[1]) < 0.8: return True
+        s.fail_mt = None; s.fail_tip = None; return False
 
     def pinned(s, now, pts, l8):
         """Blocked with no room to turn: a swept-footprint escape; else the plain straight back-off when the rear corridor is clear; else give up."""
@@ -327,12 +356,12 @@ class Smooth(Node):
         plan = ESC.plan_escape(pts, fwd_ok=l8 is not None and l8 >= ESC_L8_M)
         if plan is not None:
             s.pin_hist.append(now)
-            if len(s.pin_hist) > ESC_MAX_PINS: return s.give_up("pinned, repeated")
+            if len(s.pin_hist) > ESC_MAX_PINS: return s.fail_goal("pinned, repeated")
             s.esc = dict(plan=plan, t0=now, last=now, done=0.0, floor=ESC.floor_of(pts)); s.gate.cancel(now)
             s.note("pinned: escape %s" % (("roll %s %.2f m %s" % ("fwd" if plan[1] > 0 else "back", plan[3], "straight" if plan[2] == 0 else "arc left" if plan[2] > 0 else "arc right")) if plan[0] == "roll" else "turn %s %.0f deg" % ("left" if plan[1] > 0 else "right", math.degrees(plan[2]))))
             return "escape"
         if s.ray(0.0, pts, -1) > STOP_M: s.bump_t = now - 0.6; s.ev("no room to turn: backing out"); return "backoff"   # no swept plan: the plain straight back-off (rear corridor checked), as before
-        return s.give_up("pinned, no clear escape")
+        return s.fail_goal("pinned, no clear escape")
 
     def escape_step(s, now, pts, l8):
         """One 20 Hz step of the chosen escape; returns (tv, tw, why). Ends (stops) on completion or any approach/stall."""
@@ -359,7 +388,7 @@ class Smooth(Node):
         p = getattr(s, "pose_last", None)
         st = dict(t=time.strftime("%H:%M:%S"), v=round(s.v, 3), w=round(s.w, 3), why=s.why, odo=round(s.odo, 2),
                   pose=None if p is None else [round(p[0], 2), round(p[1], 2), round(math.degrees(p[2]))],
-                  mode=s.goal.get("mode"), wps_left=len(s.goal.get("wps") or []), batt=s.batt, ev=s.events[-3:],
+                  fails=s.fails, fail_why=s.fail_why, mode=s.goal.get("mode"), wps_left=len(s.goal.get("wps") or []), batt=s.batt, ev=s.events[-3:],
                   scan_age=round(time.monotonic() - s.t_scan, 2), imu_ok=s.imu_ok)
         try:
             json.dump(st, open(STATUS_FILE + ".tmp", "w")); os.replace(STATUS_FILE + ".tmp", STATUS_FILE)

@@ -50,3 +50,15 @@ class GoalProgress:
     def clear(s):
         """Goal given up (blacklisted): forget it."""
         s.goal = None
+
+
+class Immobility:
+    """Run-ending condition for steer.py: Rover is truly unable to move. Not one goal failing (that only blacklists the goal):
+    it has stayed within MOVE_M of one spot for STILL_S while MIN_FAILS goals failed there."""
+    def __init__(s, still_s=60.0, move_m=0.25, min_fails=3):
+        s.still_s = still_s; s.move_m = move_m; s.min_fails = min_fails; s.anchor = None; s.t0 = 0.0; s.f0 = 0
+
+    def update(s, pos, now, fails):
+        if s.anchor is None or math.hypot(pos[0] - s.anchor[0], pos[1] - s.anchor[1]) > s.move_m:
+            s.anchor = tuple(pos); s.t0 = now; s.f0 = fails; return False
+        return now - s.t0 >= s.still_s and fails - s.f0 >= s.min_fails

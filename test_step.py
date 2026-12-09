@@ -17,7 +17,7 @@ def setup(pose, wps, walls):
     n.pose = lambda: pose; n.pose_age = 0.0
     n.scan = scan(walls); n.cols = [1.5] * 8
     n.goal = {"mode": "wps", "wps": [list(w) for w in wps], "v": 0.1}; n.goal_mt = 1e18   # read_goal sees no newer file
-    n.esc = None; n.escapes = []; n.pin_hist = []; n.spin = None; n.blocked_since = None; n.v = 0.0; n.w = 0.0; n.imu_ok = True; n.imu_ok_t = time.monotonic() - 5; n.bump_t = -1e9
+    n.fails = 0; n.fail_why = ""; n.fail_mt = None; n.fail_tip = None; n.hit_hist = []; n.esc = None; n.escapes = []; n.pin_hist = []; n.spin = None; n.blocked_since = None; n.v = 0.0; n.w = 0.0; n.imu_ok = True; n.imu_ok_t = time.monotonic() - 5; n.bump_t = -1e9
 def run(sec, pose=None, walls=None):
     out.clear(); t0 = time.monotonic()
     while time.monotonic() - t0 < sec:
@@ -36,7 +36,7 @@ assert any(v < -0.01 for v, w in o) or all(abs(w) < 0.01 for v, w in o), "should
 # 3b. run e: two earlier pin escapes within the window must not eat the turn-blocked budget (the first swing_blocked then gave up the run after 1.5 min)
 setup((0, 0, 0.0), [(-3, 0.1)], open_); run(1.0); n.pin_hist = [time.monotonic() - 30, time.monotonic() - 20]; n.events = []
 n.scan = scan(lambda a: 0.15 if 80 < a < 100 else 4.0); o = run(1.5); print("wall in swing after 2 pins:", n.events[-2:])
-assert not any("stuck: gave up" in e for e in n.events), n.events
+assert not any("goal failed" in e for e in n.events), n.events
 # 4. dead end, no room (everything within 0.18 m ahead), rear clear: no exception
 setup((0, 0, 0.0), [(3, 0)], lambda a: 0.17 if abs(a) < 60 else 2.0); o = run(3.0); print("dead end:", o[-1], n.events[-2:])
 # 5. dead end with room turns
@@ -68,15 +68,15 @@ pin("c_10_17_20_doorway", wps=((-3, 0.1),)); o = run(4.0); print("c doorway (goa
 pin("c_10_18_20_pinned"); o = run(5.0); print("c pinned:", o[-1], n.events[-3:]); assert max(abs(v) for v, w in o) <= R.ESC_BACK_V + 1e-9 and max(abs(w) for v, w in o) <= R.W_MAX + 1e-9
 # 8b. the pin budget itself: more than ESC_MAX_PINS pins in the window gives up cleanly
 pin("d_11_32_40_pinned"); n.pin_hist = [time.monotonic() - 10 * i for i in range(1, R.ESC_MAX_PINS + 1)]; o = run(3.0)
-print("pin budget spent:", o[-1], n.events[-2:]); assert any("stuck: gave up (pinned, repeated)" in e for e in n.events), n.events
+print("pin budget spent:", o[-1], n.events[-2:]); assert any("goal failed: pinned, repeated" in e for e in n.events) and n.fails == 1 and n.goal.get("mode") == "wps", (n.events, n.fails)
 # 8c. run f: corner 3 cm inside the front-left (12:13:25), goal behind. Escapes with a swept roll (never the bare back-off + spin that looped), no exception
 pin("f_01_13_25", l8=1.2, wps=((-3, 0.1),)); o = run(4.5); print("f corner:", o[-1], n.events[-3:])
-assert any("pinned: escape roll" in e for e in n.events), n.events; assert not any("stuck: gave up" in e for e in n.events), n.events
+assert any("pinned: escape roll" in e for e in n.events), n.events; assert not any("goal failed" in e for e in n.events), n.events
 assert all(abs(w) <= R.W_MAX + 1e-9 and abs(v) <= R.ESC_BACK_V + 1e-9 for v, w in o), "slow rolls only, no spin into the corner"
 # 9. boxed in all round (returns 0.16 m on a ring): gives up cleanly: goal stop, no motion, no grinding
 ring = LaserScan(); ring.angle_min = -math.pi; ring.angle_increment = math.radians(1); ring.range_min = 0.1; ring.range_max = 8.0; ring.ranges = [0.16] * 360
 setup((0, 0, 0.0), [(3, 0)], open_); n.scan = ring; n.esc = None; n.escapes = []; n.pin_hist = []; n.events = []; o = run(4.0)
-print("boxed in:", o[-1], n.events[-2:]); assert any("stuck: gave up" in e for e in n.events), n.events; assert n.goal.get("mode") == "stop" and all(abs(v) < 1e-9 and abs(w) < 1e-9 for v, w in o[-5:])
+print("boxed in:", o[-1], n.events[-2:]); assert any("goal failed: pinned" in e for e in n.events) and n.fails >= 1, n.events; assert all(abs(v) < 1e-9 and abs(w) < 1e-9 for v, w in o[-5:])
 # 10. kinematic world: wall 0.157 m to the left (x all along), goal ahead. Rover must escape the pin without the body ever getting closer to the wall than the model
 #     allows, and then be free to turn/roll (closest return >= SWEEP_R) or have given up; run end to end through Smooth.step().
 def world_scan(x, y, th, segs):
@@ -110,10 +110,25 @@ assert sim.worst > -0.03, sim.worst   # body never pushed deeper into the wall t
 p, log = sim(16.0, (0.0, 0.0, 0.0), wall, [(3, 0)], l8=0.25)
 print("kinematic wall pin, L8 close: end", [round(v, 2) for v in p], n.events[-3:]); assert sim.worst > -0.03, sim.worst
 assert any("pinned: escape roll back" in e for e in n.events) and next(v for v, w in log if abs(v) > 0.01) < 0, "first move is the back-out (never forward with L8 close)"
-assert any("stuck: gave up" in e for e in n.events) or p[1] < 0.157 - 0.05, "free of the wall, or gave up cleanly"
+assert any("goal failed" in e for e in n.events) or p[1] < 0.157 - 0.05, "free of the wall, or failed the goal cleanly"
 # 12. kinematic world of run f: convex corner pointing at the front-left (vertex 3 cm inside the footprint), goal behind (west). Must get free and drive on, never give up.
 corner = [(0.085, 0.14, 0.45, 0.50), (0.085, 0.14, -0.40, 0.30)]
 p, log = sim(24.0, (0.0, 0.0, 0.0), corner, [(-3, 0.1)], l8=1.2)
-print("kinematic corner pin: end", [round(v, 2) for v in p], n.events[-4:]); assert not any("stuck: gave up" in e for e in n.events), n.events
+print("kinematic corner pin: end", [round(v, 2) for v in p], n.events[-4:]); assert not any("goal failed" in e for e in n.events), n.events
 assert any("pinned: escape roll" in e for e in n.events); assert math.hypot(p[0], p[1]) > 0.5, "got away from the corner"
+# 13. run g: turn blocked repeatedly (3 in 120 s) fails the GOAL (not the run): held stopped on that goal, status carries fails, a different goal resumes with fresh budgets
+setup((0, 0, 0.0), [(-3, 0.1)], open_); run(1.0); n.escapes = [time.monotonic() - 40, time.monotonic() - 20]; n.pin_hist = [time.monotonic() - 10]; n.events = []
+n.scan = scan(lambda a: 0.15 if 80 < a < 100 else 4.0); o = run(2.0); print("g: third turn blocked:", n.events[-3:], n.fails, n.goal.get("mode"))
+assert n.fails == 1 and any("goal failed: turn blocked repeatedly" in e for e in n.events), (n.fails, n.events); assert n.goal.get("mode") == "wps"
+R.STATUS_FILE = "/tmp/ts_status.json"; n.scan = scan(open_); n.step(); n.status(); st = json.load(open(R.STATUS_FILE)); assert st["fails"] == 1 and "turn blocked" in st["fail_why"], st
+o = run(2.0); assert all(abs(v) < 1e-9 and abs(w) < 1e-9 for v, w in o[-20:]) and n.why == "stop: goal failed", (o[-1], n.why)       # open scan, same goal: still held
+assert n.escapes == [] and n.pin_hist == []
+n.goal = {"mode": "wps", "wps": [(3.0, 0.0)], "v": R.CRUISE}; n.goal_mt += 1e4; o = run(1.5); assert o[-1][0] > 0.0, ("different goal must resume", o[-1], n.why)
+# 13b. a goal re-sent with the same tip (steer replan) while held stays held; a tip > 0.8 m away releases
+n.goal = {"mode": "wps", "wps": [(-3.0, 0.1)], "v": R.CRUISE}; n.goal_mt += 1e4; n.fail_goal("x"); n.goal_mt += 1e4
+n.goal = {"mode": "wps", "wps": [(0.5, 0.1), (-3.0, 0.3)], "v": R.CRUISE}; assert n.failed_hold(); n.goal = {"mode": "wps", "wps": [(3.0, 0.0)], "v": R.CRUISE}; assert not n.failed_hold()
+# 14. stalls without moving (spin into a contact the footprint model called clear, again and again) fail the goal instead of grinding
+setup((0, 0, 0.0), [(3, 0)], open_); n.fails = 0; n.fail_mt = None; t0 = time.monotonic()
+for i in range(R.STALL_N): n.hit_hist = getattr(n, "hit_hist", []); n.hit_hist.append((time.monotonic() - 0.1 * (R.STALL_N - i), 0.0, 0.0))
+n.step(); assert n.fails == 1 and n.why == "stop: goal failed" and any("stalled repeatedly" in e for e in n.events), (n.fails, n.why, n.events)
 print("ok")
