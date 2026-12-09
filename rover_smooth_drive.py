@@ -72,7 +72,7 @@ class Smooth(Node):
         super().__init__("rover_smooth_drive")
         s.scan = None; s.t_scan = -1e9; s.cols = None; s.t_cols = -1e9; s.bump_t = -1e9
         s.v = 0.0; s.w = 0.0; s.d_prev = 0.0; s.goal = {"mode": "stop"}; s.goal_mt = 0
-        s.spin = None; s.blocked_since = None; s.why = ""; s.odo = 0.0; s.last_xy = None; s.events = []
+        s.spin = None; s.spin_t = -1e9; s.turn_id = None; s.sp_near = 9.0; s.blocked_since = None; s.why = ""; s.odo = 0.0; s.last_xy = None; s.events = []
         q = qos_profile_sensor_data
         s.create_subscription(LaserScan, "/rover/scan", s.on_scan, q)
         s.create_subscription(Float32MultiArray, "/rover/tof/l8_cols", s.on_cols, q)
@@ -104,6 +104,7 @@ class Smooth(Node):
         s.imu_ok = m.data
     def on_scan(s, m): s.scan = m; s.t_scan = time.monotonic()
     def on_cols(s, m): s.cols = list(m.data); s.t_cols = time.monotonic(); s.l8_stale_ev = False
+    def note(s, k): s.events = (s.events + [time.strftime("%H:%M:%S ") + k])[-10:]   # status event only: ev() also starts the bump recovery
     def ev(s, k): s.bump_t = time.monotonic(); s.events = (s.events + [time.strftime("%H:%M:%S ") + k])[-10:]
 
     def pose(s):
@@ -243,7 +244,7 @@ class Smooth(Node):
             near = min((math.hypot(x, y) for x, y in pts), default=9.0); room = near >= SWEEP_R
             goal_turn = s.gate.update(want, room, now) if (mode == "wps" and s.spin is None and not s.blocked_since) or getattr(s, "turn_id", None) == s.spin_t else 0
             if goal_turn and s.spin is None:      # carrot behind: one continuous in-place turn, direction fixed for the turn
-                s.spin = goal_turn; s.spin_t = now; s.turn_id = now; s.ev("turn %+.0f deg" % math.degrees(want))
+                s.spin = goal_turn; s.spin_t = now; s.turn_id = now; s.note("turn %+.0f deg" % math.degrees(want))
             if s.spin is not None:                 # in-place turn (carrot behind, or a dead end): continuous, gyro-rate capped
                 if getattr(s, "sp_id", None) != s.spin_t:   # new turn: reset gyro bookkeeping
                     s.sp_id = s.spin_t; s.sp_w = SPIN_W; s.sp_rot = 0.0; s.sp_win = 0.0; s.sp_wt = now; s.sp_near = near
