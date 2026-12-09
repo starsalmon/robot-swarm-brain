@@ -1,5 +1,5 @@
 # frontier planner for d.py
-import json, os, subprocess, io, math, collections, os, sys
+import json, os, subprocess, io, math, collections, os, sys, time
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import keepout
@@ -19,6 +19,15 @@ def dilate(m, r):
             if dx * dx + dy * dy > r * r: continue
             out |= np.roll(np.roll(m, dy, 0), dx, 1)
     return out
+def ok_goal(x, y, bl, now=None):
+    """True unless (x, y) is inside a blacklist entry. Entries: [x, y] (0.8 m, permanent), [x, y, radius_m] or
+    [x, y, radius_m, expires_epoch_s] (an area banned for a while after a goal failed)."""
+    now = time.time() if now is None else now
+    for b in bl:
+        r = b[2] if len(b) > 2 else 0.8
+        if len(b) > 3 and now > b[3]: continue
+        if math.hypot(x - b[0], y - b[1]) <= r: return False
+    return True
 def plan(px, py, min_d=1.0, infl=5):
     a, M = load(); res = M["res"]; H, W = a.shape
     ko = keepout.mask(keepout.load(KO), a.shape, M["ox"], M["oy"], res)
@@ -55,7 +64,7 @@ def plan(px, py, min_d=1.0, infl=5):
             y, x = q.popleft()
             if fr[y, x] and dist[y, x] * res >= min_d:
                 wx, wy = M["ox"] + (x + .5) * res, M["oy"] + (y + .5) * res
-                if in_pref(wx, wy) and all(math.hypot(wx - b[0], wy - b[1]) > 0.8 for b in bl):
+                if in_pref(wx, wy) and ok_goal(wx, wy, bl):
                     n = fr[max(0, y - scale_cells(8, res)):y + scale_cells(8, res) + 1, max(0, x - scale_cells(8, res)):x + scale_cells(8, res) + 1].sum()
                     if n >= scale_cells(10, res):
                         dd = math.hypot(wx - pcx, wy - pcy)
@@ -74,7 +83,7 @@ def plan(px, py, min_d=1.0, infl=5):
                 for (y, x) in zip(*np.nonzero(fr & (dist >= 0))):
                     if dist[y, x] * res < min_d: continue
                     wx, wy = M["ox"] + (x + .5) * res, M["oy"] + (y + .5) * res
-                    if not all(math.hypot(wx - b[0], wy - b[1]) > 0.8 for b in bl): continue
+                    if not ok_goal(wx, wy, bl): continue
                     n = fr[max(0, y - scale_cells(8, res)):y + scale_cells(8, res) + 1, max(0, x - scale_cells(8, res)):x + scale_cells(8, res) + 1].sum()
                     if n < scale_cells(10, res): continue
                     dd = math.hypot(wx - pcx, wy - pcy)
@@ -87,7 +96,7 @@ def plan(px, py, min_d=1.0, infl=5):
         y, x = q.popleft()
         if fr[y, x] and dist[y, x] * res >= min_d:
             wx, wy = M["ox"] + (x + .5) * res, M["oy"] + (y + .5) * res
-            if all(math.hypot(wx - b[0], wy - b[1]) > 0.8 for b in bl):
+            if ok_goal(wx, wy, bl):
                 n = fr[max(0, y - scale_cells(8, res)):y + scale_cells(8, res) + 1, max(0, x - scale_cells(8, res)):x + scale_cells(8, res) + 1].sum()
                 if n >= scale_cells(10, res): best = (y, x); break
         for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)):
@@ -151,14 +160,16 @@ def polyline(path, pas, M, occ, infl):
     w = [(M["ox"] + (x + .5) * res, M["oy"] + (y + .5) * res) for y, x in c]
     L = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(w, w[1:]))
     return w[1:] if len(w) > 1 else w, L
-def blacklist(x, y):
+def blacklist(x, y, radius=None, seconds=None):
+    """Permanent 0.8 m entry, or an area ban of `radius` m for `seconds` s."""
     try: bl = json.load(open(BL))
     except Exception: bl = []
-    bl.append([x, y]); json.dump(bl, open(BL, "w"))
+    bl = [b for b in bl if len(b) < 4 or time.time() <= b[3]]
+    bl.append([x, y] if radius is None else [x, y, radius, time.time() + (seconds or 300.0)]); json.dump(bl, open(BL, "w"))
 
 if __name__ == "__main__":
     import sys
-    if sys.argv[1] == "bl": blacklist(float(sys.argv[2]), float(sys.argv[3])); print("{}")
+    if sys.argv[1] == "bl": blacklist(float(sys.argv[2]), float(sys.argv[3]), *(float(v) for v in sys.argv[4:6])); print("{}")
     elif sys.argv[1] == "to": print(json.dumps(plan_to(*map(float, sys.argv[2:6]))))   # to PX PY TX TY
     else:
         r = plan(float(sys.argv[1]), float(sys.argv[2]), infl=int(sys.argv[3]) if len(sys.argv) > 3 else 5); print(json.dumps(r))

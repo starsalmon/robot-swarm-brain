@@ -8,7 +8,8 @@ the run-c wedge, path pruning and region frontiers.
 import json, math, os, sys, tempfile, unittest
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from progress import GoalProgress
+from progress import GoalProgress, Immobility
+from frontier import ok_goal
 from wp_follow import carrot, TurnGate, swing_blocked
 
 # (seconds from episode start, goal x, goal y, path m) from steer_house_full_20261209b.log
@@ -219,6 +220,22 @@ class TestEscape(unittest.TestCase):
         wall = [(x / 100, 0.157) for x in range(-100, 101, 2)]
         for d in (1, -1): s.assertLess(ESC.turn_clear(wall, d), math.radians(8))
 
+
+
+class FailureHandling(unittest.TestCase):
+    def test_ok_goal_entries(s):
+        bl = [[1.0, 1.0], [5.0, 5.0, 1.5, 100.0]]
+        s.assertFalse(ok_goal(1.5, 1.0, bl, now=1e9)); s.assertTrue(ok_goal(1.9, 1.0, bl, now=1e9))      # plain entry: 0.8 m, permanent
+        s.assertFalse(ok_goal(6.0, 5.0, bl, now=50.0)); s.assertTrue(ok_goal(6.0, 5.0, bl, now=150.0))   # area ban: 1.5 m until it expires
+        s.assertTrue(ok_goal(6.6, 5.0, bl, now=50.0))
+
+    def test_immobility_only_when_unable_to_move(s):
+        i = Immobility(60, 0.25, 3)
+        s.assertFalse(i.update((0, 0), 0, 0)); s.assertFalse(i.update((0, 0.1), 61, 2))     # still, but only 2 failures
+        s.assertTrue(i.update((0, 0.1), 62, 3))
+        i = Immobility(60, 0.25, 3); i.update((0, 0), 0, 0); s.assertFalse(i.update((0.5, 0), 70, 5))   # moved: anchor resets, no end
+        s.assertFalse(i.update((0.5, 0), 100, 8)); s.assertTrue(i.update((0.5, 0), 131, 8))
+        i = Immobility(60, 0.25, 3); i.update((0, 0), 0, 0); s.assertFalse(i.update((0, 0), 30, 9))      # not still long enough
 
 
 if __name__ == "__main__":
