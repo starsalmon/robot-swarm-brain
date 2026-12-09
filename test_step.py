@@ -17,7 +17,7 @@ def setup(pose, wps, walls):
     n.pose = lambda: pose; n.pose_age = 0.0
     n.scan = scan(walls); n.cols = [1.5] * 8
     n.goal = {"mode": "wps", "wps": [list(w) for w in wps], "v": 0.1}; n.goal_mt = 1e18   # read_goal sees no newer file
-    n.spin = None; n.blocked_since = None; n.v = 0.0; n.w = 0.0; n.imu_ok = True; n.imu_ok_t = time.monotonic() - 5; n.bump_t = -1e9
+    n.esc = None; n.escapes = []; n.spin = None; n.blocked_since = None; n.v = 0.0; n.w = 0.0; n.imu_ok = True; n.imu_ok_t = time.monotonic() - 5; n.bump_t = -1e9
 def run(sec, pose=None, walls=None):
     out.clear(); t0 = time.monotonic()
     while time.monotonic() - t0 < sec:
@@ -37,4 +37,67 @@ assert any(v < -0.01 for v, w in o) or all(abs(w) < 0.01 for v, w in o), "should
 setup((0, 0, 0.0), [(3, 0)], lambda a: 0.17 if abs(a) < 60 else 2.0); o = run(3.0); print("dead end:", o[-1], n.events[-2:])
 # 5. dead end with room turns
 setup((0, 0, 0.0), [(3, 0)], lambda a: 0.19 if abs(a) < 20 else 4.0); o = run(3.0); print("blocked ahead:", o[-1], n.events[-2:])
+
+# ---- sideways pin (run d wedge 11:32:40, run c door jamb): real lidar scans, then a kinematic world ----
+import json
+import escape as ESC
+FIX = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "tools", "rover_live_map", "testdata", "escape_scans.json")))
+def fixture(name):
+    v = FIX[name]; m = LaserScan(); m.angle_min = v["angle_min"]; m.angle_increment = v["inc"]; m.range_min = 0.1; m.range_max = v["range_max"]
+    m.ranges = [float("inf") if r is None else float(r) for r in v["ranges"]]; return m
+def pin(name, l8=1.5, wps=((3, 0),)):
+    setup((0, 0, 0.0), wps, open_); n.scan = fixture(name); n.cols = [l8] * 8; n.esc = None; n.escapes = []; n.events = []; n.gate.cancel(time.monotonic())
+# 6. run d wedge: corridors both blocked, a wall 0.157 m on the left. After the 1.5 s block it rolls forward on a right arc (L8 clear), no exception
+pin("d_11_32_40_pinned"); o = run(4.0); print("d wedge:", o[-1], n.events[-3:])
+assert any("pinned: escape roll fwd" in e for e in n.events), n.events
+mv = [(v, w) for v, w in o if abs(v) > 0.01]; assert mv and all(v > 0 and w < 0 for v, w in mv), "forward on a right arc (away from the wall)"
+assert max(v for v, w in o) <= R.V_MIN + 1e-9 and max(abs(w) for v, w in o) <= R.W_MAX + 1e-9, "slow, inside the firmware differential cap"
+# 7. same pin, L8 not clear (0.25 m): backs out on the right arc instead, never forward
+pin("d_11_32_40_pinned", l8=0.25); o = run(4.0); print("d wedge, L8 close:", o[-1], n.events[-3:])
+assert any("pinned: escape roll back" in e for e in n.events), n.events; assert all(v <= 0.0 for v, w in o), "never forward with L8 close"
+mv = [(v, w) for v, w in o if abs(v) > 0.01]; assert mv and all(v < 0 and w > 0 for v, w in mv)   # reversing: w = kappa * v, right arc => w > 0 when v < 0
+# 8. run c door jamb (real scans, 10:17-10:18). Jamb behind the rear corner: with the goal ahead it just rolls on (no stop, no exception).
+pin("c_10_17_12_doorway"); o = run(2.0); print("c doorway (goal ahead):", o[-1], n.events[-3:]); assert o[-1][0] > 0.0, o[-1]
+# jamb in contact at the rear-left (10:17:20, deep in the footprint model), goal behind: never rotates into it (no spin command), rolls forward or stays
+pin("c_10_17_20_doorway", wps=((-3, 0.1),)); o = run(4.0); print("c doorway (goal behind):", o[-3:], n.events[-3:]); assert all(abs(w) <= R.W_MAX + 1e-9 for v, w in o), "no in-place turn into the jamb"
+# jammed with the rear corridor blocked too (10:18:20): escapes or gives up cleanly, slow, no exception
+pin("c_10_18_20_pinned"); o = run(5.0); print("c pinned:", o[-1], n.events[-3:]); assert max(abs(v) for v, w in o) <= R.ESC_BACK_V + 1e-9 and max(abs(w) for v, w in o) <= R.W_MAX + 1e-9
+# 9. boxed in all round (returns 0.16 m on a ring): gives up cleanly: goal stop, no motion, no grinding
+ring = LaserScan(); ring.angle_min = -math.pi; ring.angle_increment = math.radians(1); ring.range_min = 0.1; ring.range_max = 8.0; ring.ranges = [0.16] * 360
+setup((0, 0, 0.0), [(3, 0)], open_); n.scan = ring; n.esc = None; n.escapes = []; n.events = []; o = run(4.0)
+print("boxed in:", o[-1], n.events[-2:]); assert any("stuck: gave up" in e for e in n.events), n.events; assert n.goal.get("mode") == "stop" and all(abs(v) < 1e-9 and abs(w) < 1e-9 for v, w in o[-5:])
+# 10. kinematic world: wall 0.157 m to the left (x all along), goal ahead. Rover must escape the pin without the body ever getting closer to the wall than the model
+#     allows, and then be free to turn/roll (closest return >= SWEEP_R) or have given up; run end to end through Smooth.step().
+def world_scan(x, y, th, segs):
+    m = LaserScan(); m.angle_min = -math.pi; m.angle_increment = math.radians(1); m.range_min = 0.1; m.range_max = 8.0; rr = []
+    for i in range(360):
+        a = th + m.angle_min + i * m.angle_increment; dx, dy = math.cos(a), math.sin(a); best = 8.0
+        for (x1, y1, x2, y2) in segs:
+            ex, ey = x2 - x1, y2 - y1; den = dx * ey - dy * ex
+            if abs(den) < 1e-9: continue
+            t = ((x1 - x) * ey - (y1 - y) * ex) / den; u = ((x1 - x) * dy - (y1 - y) * dx) / den
+            if t > 0.12 and 0 <= u <= 1: best = min(best, t)
+        rr.append(best)
+    m.ranges = rr; return m
+def sim(sec, pose, segs, wps, l8=1.5):
+    x, y, th = pose; setup((x, y, th), wps, open_); n.esc = None; n.escapes = []; n.events = []; n.gz = 0.0; log = []
+    t0 = time.monotonic(); n.cols = [l8] * 8; worst = 9.0
+    while time.monotonic() - t0 < sec:
+        n.pose = lambda: (x, y, th); n.scan = world_scan(x, y, th, segs); n.t_scan = n.t_cols = n.t_imu = time.monotonic(); out.clear(); n.step()
+        c, sn = math.cos(-th), math.sin(-th)
+        worst = min(worst, min(ESC.sdf(c * (wx - x) - sn * (wy - y), sn * (wx - x) + c * (wy - y)) for wx in [i / 20.0 for i in range(-60, 61)] for wy in (0.157,)))
+        v, w = out[-1] if out else (0.0, 0.0); n.gz = w; x += v * math.cos(th) * 0.05; y += v * math.sin(th) * 0.05; th += w * 0.05; log.append((v, w))
+    sim.worst = worst; return (x, y, th), log
+wall = [(-3.0, 0.157, 3.0, 0.157)]
+p, log = sim(14.0, (0.0, 0.0, 0.0), wall, [(3, 0)])
+print("kinematic wall pin: end", [round(v, 2) for v in p], n.events[-3:])
+assert any("pinned: escape" in e for e in n.events) or p[0] > 0.3, "rolled on or escaped"
+assert p[1] < 0.157 - 0.02 or p[0] > 0.5, "moved off the wall"
+assert sum(1 for v, w in log if abs(v) > 0.01 or abs(w) > 0.01) > 0
+assert sim.worst > -0.03, sim.worst   # body never pushed deeper into the wall than the 1.3 cm the pin started with (+ model noise)
+# 11. same pin with L8 close (no forward): backs out on the arc; ends free or gives up after repeated pins, never deeper into the wall, never forward
+p, log = sim(16.0, (0.0, 0.0, 0.0), wall, [(3, 0)], l8=0.25)
+print("kinematic wall pin, L8 close: end", [round(v, 2) for v in p], n.events[-3:]); assert sim.worst > -0.03, sim.worst
+assert any("pinned: escape roll back" in e for e in n.events) and next(v for v, w in log if abs(v) > 0.01) < 0, "first move is the back-out (never forward with L8 close)"
+assert any("stuck: gave up" in e for e in n.events) or p[1] < 0.157 - 0.05, "free of the wall, or gave up cleanly"
 print("ok")

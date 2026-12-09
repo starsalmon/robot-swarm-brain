@@ -32,8 +32,9 @@ Stop-start bursts smeared the map, so live mapping now uses a continuous control
   shortening in 45 s, or over its time budget (60 s + 25 s per metre), blacklists it and the next frontier is taken.
   `REGIONS` (from `maps/lidar/explore_regions/<map>.json`, moved into the live frame by `smooth_map_run.sh`): rooms to finish
   first, nearest first (currently the far-west and NW rooms), then nearest frontier. `touch /data/swarm/logs/smooth/STOP` ends it.
+- `escape.py`: pinned-body escape. Rover is a rectangle (nose 0.12, rear 0.12, half-width 0.17 m from the lidar; turns about the lidar) and each candidate motion (back/forward on a straight or 1.2 m arc, in-place turn) is swept in 2 cm / 2 degree steps over the lidar returns; no return may get closer to the footprint than it is now (or 2 cm if farther). `rover_smooth_drive.py` uses it only when blocked with no room to turn, the straight back-off corridor is blocked, and it picks a fixed-slow roll or turn (forward only with L8 clear); with no safe motion, or on the third pin in 120 s, it stops with `stuck: gave up`. `test_step.py` runs `Smooth.step()` on those scans and in a kinematic wall world (`bash` in the ROS image with `ROS_DOMAIN_ID=77`).
 - `test_explore.py`: offline tests (no ROS, no motion): goal give-up on the logged circling episodes, pure-pursuit following
-  with Rover's turn radius, the turn gate, the run-c wedge, path pruning, region frontiers. Run with `bash tools/slam_drift/run.sh ../rover_live_map/test_explore.py`.
+  with Rover's turn radius, the turn gate, the run-c wedge, path pruning, region frontiers. Run with `bash tools/slam_drift/run.sh ../rover_live_map/test_explore.py`. Also the pinned-escape cases on real scans of the run-d wedge and the run-c door jamb (`testdata/escape_scans.json`).
 
 ## Yaw-robust mapping runs (2026-12-07)
 - `rover_odom.py` unwraps the board's integrated yaw into a gap-proof continuous yaw (rebases on board reboot / stamp jumps, drops >45 deg glitches); the EKF fuses that yaw (`imu0_relative`), so Wi-Fi IMU dropouts no longer freeze heading.

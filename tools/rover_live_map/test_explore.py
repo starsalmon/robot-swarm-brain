@@ -153,5 +153,63 @@ class TestRegionFrontier(unittest.TestCase):
         r = s.f.plan(1.0, 1.5)
         s.assertTrue(r is None or (not r[2] and r[3] > 2.0))
 
+
+import escape as ESC
+SCANS = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "testdata", "escape_scans.json")))
+
+
+def fix_pts(name):
+    v = SCANS[name]; return ESC.scan_points(v["angle_min"], v["inc"], v["ranges"])
+
+
+def corridor(pts, sign=1):
+    """The controller's corridor check (Smooth.ray): clearance from the nose along +x (sign 1) or -x (sign -1)."""
+    return min([3.0] + [sign * x - ESC.NOSE for x, y in pts if sign * x > 0 and abs(y) < 0.17])
+
+
+class TestEscape(unittest.TestCase):
+    """Swept-footprint escape on the real lidar scans of run d's wedge (11:32:40) and run c's door jamb (10:17-10:18)."""
+    def free(s, pts, plan):
+        """After the plan's motion, was every return kept at/above the start floor along the way, and did the closest return gain?"""
+        fl = ESC.floor_of(pts); now = min(math.hypot(*p) for p in pts)
+        if plan[0] == "turn":
+            s.assertGreaterEqual(ESC.turn_clear(pts, plan[1], 120.0, fl), plan[2] - 1e-6); return now
+        _, sign, k, l = plan
+        for i in range(1, int(round(l / 0.01)) + 1):
+            th, tx, ty = ESC._pose_after(k, sign, i * 0.01)
+            for x, y in pts:
+                if math.hypot(x, y) < 0.55: s.assertGreaterEqual(ESC.sdf(*ESC._moved(x, y, th, tx, ty)), fl - 1e-6)
+        return ESC.closest_after(pts, k, sign, l)
+
+    def test_run_d_wedge_corridors_both_blocked_but_escape_found(s):
+        pts = fix_pts("d_11_32_40_pinned")
+        s.assertLess(corridor(pts, 1), 0.20); s.assertLess(corridor(pts, -1), 0.20)   # why the old logic sat there: both corridors "blocked"
+        s.assertLess(ESC.turn_clear(pts, 1), math.radians(10)); s.assertLess(ESC.turn_clear(pts, -1), math.radians(10))   # and no turn is safe
+        p = ESC.plan_escape(pts, fwd_ok=True)
+        s.assertEqual(p[0], "roll"); s.assertEqual(p[1], 1); s.assertLess(p[2], 0)                  # forward on a right arc: away from the wall on the left
+        s.assertGreater(s.free(pts, p), 0.157 + 0.05)
+        p = ESC.plan_escape(pts, fwd_ok=False)                                                      # L8 not clear: back out on the right arc
+        s.assertEqual(p[0], "roll"); s.assertEqual(p[1], -1); s.assertGreater(s.free(pts, p), 0.157 + 0.015)
+
+    def test_run_c_doorway_cases(s):
+        for name in ("c_10_17_12_doorway", "c_10_17_20_doorway", "c_10_18_20_pinned"):
+            pts = fix_pts(name)
+            for fwd in (False, True):
+                p = ESC.plan_escape(pts, fwd_ok=fwd)
+                if name == "c_10_17_20_doorway" and not fwd: s.assertIsNone(p); continue   # jamb behind, deep in contact, no forward allowed: give up, never rotate
+                s.assertIsNotNone(p, (name, fwd)); s.free(pts, p)
+        p = ESC.plan_escape(fix_pts("c_10_17_20_doorway"), True); s.assertEqual(p[:2], ("roll", 1))   # rear-left corner on the jamb: roll off forward
+        p = ESC.plan_escape(fix_pts("c_10_17_12_doorway")); s.assertEqual(p[0], "turn")               # jamb behind the corner: turn left, arc is clear
+
+    def test_boxed_in_gives_up(s):
+        ring = [(r * math.cos(math.radians(a)), r * math.sin(math.radians(a))) for a in range(0, 360, 2) for r in (0.16,)]
+        s.assertIsNone(ESC.plan_escape(ring, True))
+
+    def test_wall_beside_never_turns_into_it(s):
+        wall = [(x / 100, 0.157) for x in range(-100, 101, 2)]
+        for d in (1, -1): s.assertLess(ESC.turn_clear(wall, d), math.radians(8))
+
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
