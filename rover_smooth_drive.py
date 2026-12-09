@@ -21,6 +21,7 @@ from tf2_ros import Buffer, TransformListener
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "tools", "rover_live_map"))
 import keepout
 from wp_follow import WP_TOL, carrot, TurnGate, swing_blocked
+import escape as ESC
 
 E = lambda k, d: type(d)(os.environ.get(k, d))
 GOAL_FILE = E("GOAL_FILE", "/logs/smooth/goal.json")
@@ -60,6 +61,11 @@ BIAS_WPS = E("BIAS_WPS", 1.2)
 # last spot where the link was good (breadcrumbs laid while IMU was healthy), up to RETREAT_M away, slowly, with the
 # lidar/keep-out obstacle checks still on, for at most RETREAT_MAX_S. Needs a fresh scan + SLAM pose (ProS3 link).
 RETREAT_AFTER_S = E("RETREAT_AFTER_S", 4.0); RETREAT_M = E("RETREAT_M", 1.5); RETREAT_MAX_S = E("RETREAT_MAX_S", 25.0)
+# Pinned escape (escape.py): when blocked with no room to turn (a return < SWEEP_R, e.g. a wall 0.16 m beside the front corner) and
+# the straight corridors say "blocked" both ways, pick a slow roll (back/forward, straight or on a 1.2 m arc, forward only with L8 clear) or an
+# in-place turn that the swept footprint says keeps every return at least as far as now (and >= 2 cm if farther), run it at a fixed slow
+# speed (no raised power), abort on any approach, bump/stall, stall in rotation or ESC_MAX_S. No such motion => give up ("stuck: gave up").
+ESC_BACK_V = E("ESC_BACK_V", 0.07); ESC_MAX_S = E("ESC_MAX_S", 8.0); ESC_L8_M = E("ESC_L8_M", 0.30)
 KEEPOUT_FILE = E("KEEPOUT_FILE", "")   # no-go zones in the map frame (virtual walls); "" = none
 
 
@@ -72,7 +78,7 @@ class Smooth(Node):
         super().__init__("rover_smooth_drive")
         s.scan = None; s.t_scan = -1e9; s.cols = None; s.t_cols = -1e9; s.bump_t = -1e9
         s.v = 0.0; s.w = 0.0; s.d_prev = 0.0; s.goal = {"mode": "stop"}; s.goal_mt = 0
-        s.spin = None; s.spin_t = -1e9; s.turn_id = None; s.sp_near = 9.0; s.blocked_since = None; s.why = ""; s.odo = 0.0; s.last_xy = None; s.events = []
+        s.esc = None; s.spin = None; s.spin_t = -1e9; s.turn_id = None; s.sp_near = 9.0; s.blocked_since = None; s.why = ""; s.odo = 0.0; s.last_xy = None; s.events = []
         q = qos_profile_sensor_data
         s.create_subscription(LaserScan, "/rover/scan", s.on_scan, q)
         s.create_subscription(Float32MultiArray, "/rover/tof/l8_cols", s.on_cols, q)
@@ -242,10 +248,12 @@ class Smooth(Node):
                 if best is None or sc > best[0]: best = (sc, d, cl)
             _, d, cl = best
             near = min((math.hypot(x, y) for x, y in pts), default=9.0); room = near >= SWEEP_R
-            goal_turn = s.gate.update(want, room, now) if (mode == "wps" and s.spin is None and not s.blocked_since) or getattr(s, "turn_id", None) == s.spin_t else 0
+            if s.esc is not None and now - s.esc["last"] > 0.5: s.esc = None   # a bump/stall/stale step interrupted it: re-plan from scratch
+            goal_turn = 0 if s.esc is not None else s.gate.update(want, room, now) if (mode == "wps" and s.spin is None and not s.blocked_since) or getattr(s, "turn_id", None) == s.spin_t else 0
             if goal_turn and s.spin is None:      # carrot behind: one continuous in-place turn, direction fixed for the turn
                 s.spin = goal_turn; s.spin_t = now; s.turn_id = now; s.note("turn %+.0f deg" % math.degrees(want))
-            if s.spin is not None:                 # in-place turn (carrot behind, or a dead end): continuous, gyro-rate capped
+            if s.esc is not None: tv, tw, why = s.escape_step(now, pts, l8)
+            elif s.spin is not None:                 # in-place turn (carrot behind, or a dead end): continuous, gyro-rate capped
                 if getattr(s, "sp_id", None) != s.spin_t:   # new turn: reset gyro bookkeeping
                     s.sp_id = s.spin_t; s.sp_w = SPIN_W; s.sp_rot = 0.0; s.sp_win = 0.0; s.sp_wt = now; s.sp_near = near
                 rot = abs(s.gz) * dt; s.sp_rot += rot; s.sp_win += rot
@@ -277,13 +285,13 @@ class Smooth(Node):
                     right = max(ray(math.radians(-a)) for a in (45, 60, 75, 90))
                     s.blocked_since = None
                     if room: s.spin = 1.0 if left >= right else -1.0; s.spin_t = now
-                    elif s.ray(0.0, pts, -1) > STOP_M: s.bump_t = now - 0.6; s.ev("dead end, no room to turn: backing out"); why = "backoff"
+                    else: why = s.pinned(now, pts, l8)
             elif cl < 0.30 and ahead < 0.45:
                 why = "no gap"; s.blocked_since = s.blocked_since or now
                 if now - s.blocked_since > 1.5:
                     s.blocked_since = None
                     if room: s.spin = 1.0 if d >= 0 else -1.0; s.spin_t = now
-                    elif s.ray(0.0, pts, -1) > STOP_M: s.bump_t = now - 0.6; s.ev("no gap, no room to turn: backing out"); why = "backoff"
+                    else: why = s.pinned(now, pts, l8)
             else:
                 s.blocked_since = None
                 clear = min(ahead, cl)
@@ -297,16 +305,54 @@ class Smooth(Node):
                 s.d_prev = d
         # ease
         if why.startswith("stop") or why in ("bump/stall",) or why.startswith("lidar stale"): s.v = 0.0
-        elif why in ("backoff", "retreat"): s.v = tv
+        elif why in ("backoff", "retreat", "escape roll"): s.v = tv
         elif tv > s.v: s.v = min(tv, s.v + ACC * dt)
         else: s.v = max(tv, s.v - DEC * dt)
         if s.spin is not None and why in ("spin", "spin pause"): s.w = tw
+        elif why in ("escape roll", "escape turn"): s.w = tw   # fixed slow command, no slew
         elif why == "backoff": s.w = 0.0   # back out straight
         else: s.w += max(-W_SLEW * dt, min(W_SLEW * dt, tw - s.w))
         active = mode != "stop" and (abs(s.v) > 0.005 or abs(s.w) > 0.005)
         m = Twist(); m.linear.x = s.v if active else 0.0; m.angular.z = s.w if active else 0.0
         if not active: s.w = 0.0
         s.pcmd.publish(m); b = Bool(); b.data = mode != "stop"; s.pses.publish(b); s.why = why; s.pose_last = p   # session steady for the whole run: the drive board beeps on every session edge
+
+    def give_up(s, why_s):
+        s.goal = {"mode": "stop"}; s.esc = None; s.ev("stuck: gave up (%s)" % why_s); return "stop: stuck"
+
+    def pinned(s, now, pts, l8):
+        """Blocked with no room to turn: the plain straight back-off when the rear corridor is clear (as before); else a swept-footprint escape; else give up."""
+        s.escapes = [e for e in getattr(s, "escapes", []) if now - e < 120]
+        if s.ray(0.0, pts, -1) > STOP_M: s.bump_t = now - 0.6; s.ev("no room to turn: backing out"); return "backoff"   # rear corridor clear: the plain back-off, as before
+        plan = ESC.plan_escape(pts, fwd_ok=l8 is not None and l8 >= ESC_L8_M)
+        if plan is not None:
+            s.escapes.append(now)
+            if len(s.escapes) > 2: return s.give_up("pinned, repeated")
+            s.esc = dict(plan=plan, t0=now, last=now, done=0.0, floor=ESC.floor_of(pts)); s.gate.cancel(now)
+            s.note("pinned: escape %s" % (("roll %s %.2f m %s" % ("fwd" if plan[1] > 0 else "back", plan[3], "straight" if plan[2] == 0 else "arc left" if plan[2] > 0 else "arc right")) if plan[0] == "roll" else "turn %s %.0f deg" % ("left" if plan[1] > 0 else "right", math.degrees(plan[2]))))
+            return "escape"
+        return s.give_up("pinned, no clear escape")
+
+    def escape_step(s, now, pts, l8):
+        """One 20 Hz step of the chosen escape; returns (tv, tw, why). Ends (stops) on completion or any approach/stall."""
+        e = s.esc; e["last"] = now; p = e["plan"]; el = now - e["t0"]; dt = 0.05
+        def end(m): s.esc = None; s.note("escape ended: " + m); return 0.0, 0.0, "stop: escape " + m
+        if el > ESC_MAX_S: return end("timeout")
+        if p[0] == "turn":
+            e["done"] += abs(s.gz) * dt
+            if e["done"] >= p[2]: return end("turned")
+            if el > 2.0 and e["done"] < 0.05: return end("not turning")              # never raise power into a contact
+            if ESC.turn_clear(pts, p[1], 8.0, e["floor"]) < math.radians(6): return end("blocked")
+            return 0.0, math.copysign(SPIN_W, p[1]), "escape turn"
+        _, sign, kap, length = p
+        e["done"] += abs(s.v) * dt
+        if e["done"] >= length: return end("rolled")
+        if sign > 0 and (l8 is None or l8 < ESC_L8_M): return end("l8 close")
+        pz = s.pose()
+        if s.ko.m is not None and pz is not None and not s.ko.hit(pz[0], pz[1]) and s.ko.ray(pz[0], pz[1], pz[2] + (0.0 if sign > 0 else math.pi), HALF_W, NOSE) <= 0.06: return end("keep-out")
+        if ESC.roll_clear(pts, sign, kap, 0.06, e["floor"]) < 0.04: return end("blocked")
+        tv = sign * (ESC_BACK_V if sign < 0 else V_MIN)
+        return tv, kap * tv, "escape roll"
 
     def status(s):
         p = getattr(s, "pose_last", None)
