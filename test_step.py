@@ -79,10 +79,10 @@ for l8 in (0.20, 1.5):
     pin("k_16_40_35_pinned", l8=l8); o = run(4.0); print("k end pin, L8 %.2f:" % l8, o[-1], n.events[-3:])
     assert any("pinned: escape" in e for e in n.events) and not any("goal failed" in e for e in n.events), n.events; assert n.fails == 0
     mv = [(v, w) for v, w in o if abs(v) > 0.01 or abs(w) > 0.01]; assert mv, "must move"
-    assert max(abs(v) for v, w in o) <= R.V_MIN + 1e-9 and max(abs(w) for v, w in o) <= R.SPIN_W + 1e-9, "slow"
-    if l8 < R.ESC_L8_M: assert all(v <= 1e-9 for v, w in o) and any(abs(w) > 0.01 for v, w in o), "L8 close: no forward roll, rotates in place"
-# 9. boxed in all round (returns 0.16 m on a ring): gives up cleanly: goal stop, no motion, no grinding
-ring = LaserScan(); ring.angle_min = -math.pi; ring.angle_increment = math.radians(1); ring.range_min = 0.1; ring.range_max = 8.0; ring.ranges = [0.16] * 360
+    assert max(abs(v) for v, w in o) <= R.ESC_BACK_V + 1e-9 and max(abs(w) for v, w in o) <= R.SPIN_W + 1e-9, "slow"
+    if l8 < R.ESC_L8_M: assert all(v <= 1e-9 for v, w in o) and any(abs(w) > 0.01 or v < -0.01 for v, w in o), "L8 close: no forward roll, backs out or rotates in place"
+# 9. boxed in all round (walls 1-2 cm off the real body on all four sides): gives up cleanly: goal stop, no motion, no grinding
+ring = LaserScan(); ring.angle_min = -math.pi; ring.angle_increment = math.radians(1); ring.range_min = 0.1; ring.range_max = 8.0; ring.ranges = [min(0.135 / max(abs(math.cos(math.radians(i - 180))), 1e-6), 0.14 / max(abs(math.sin(math.radians(i - 180))), 1e-6)) for i in range(360)]
 setup((0, 0, 0.0), [(3, 0)], open_); n.scan = ring; n.esc = None; n.escapes = []; n.pin_hist = []; n.events = []; o = run(4.0)
 print("boxed in:", o[-1], n.events[-2:]); assert any("goal failed: pinned" in e for e in n.events) and n.fails >= 1, n.events; assert all(abs(v) < 1e-9 and abs(w) < 1e-9 for v, w in o[-5:])
 # 10. kinematic world: wall 0.157 m to the left (x all along), goal ahead. Rover must escape the pin without the body ever getting closer to the wall than the model

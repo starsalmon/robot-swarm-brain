@@ -218,15 +218,31 @@ class TestEscape(unittest.TestCase):
         45 s and ended the run; the sweep says 120 deg of rotation either way keeps every return at least as far as now, and turning left frees the
         body by 6 cm, so it must turn left. A ring that rotation drags along, or the c jamb, gain nothing and still give up."""
         for name in ("k_16_40_29", "k_16_40_35_pinned"):
-            pts = fix_pts(name); s.assertLess(corridor(pts, -1), 0.0); s.assertLess(ESC.floor_of(pts), -0.05)   # deep, rear corridor blocked
+            pts = fix_pts(name); s.assertLess(corridor(pts, -1), 0.0); s.assertLess(ESC.floor_of(pts), -0.04)   # deep (4 cm inside the real body), rear corridor blocked
             s.assertGreater(ESC.turn_clear(pts, 1, 120.0), math.radians(100)); s.assertGreater(ESC.turn_clear(pts, -1, 120.0), math.radians(100))
             for fwd in (False, True):
                 p = ESC.plan_escape(pts, fwd_ok=fwd); s.assertIsNotNone(p, (name, fwd)); s.free(pts, p)
-            p = ESC.plan_escape(pts, fwd_ok=False); s.assertEqual(p[0], "turn"); s.assertEqual(p[1], 1.0); s.assertGreaterEqual(p[2], math.radians(ESC.MIN_TURN_DEG)); s.assertGreaterEqual(ESC.turn_gain(pts, 1, p[2]), ESC.GAIN_M)
+            p = ESC.plan_escape(pts, fwd_ok=False)   # with the real body width a back-out on an arc is also swept clear; a turn must be the left one that frees the body
+            if p[0] == "turn": s.assertEqual(p[1], 1.0); s.assertGreaterEqual(p[2], math.radians(ESC.MIN_TURN_DEG)); s.assertGreaterEqual(ESC.turn_gain(pts, 1, p[2]), ESC.GAIN_M)
+            else: s.assertEqual(p[1], -1); s.assertGreaterEqual(s.free(pts, p), min(math.hypot(*q) for q in pts) + ESC.GAIN_M)   # backs out, swept clear, and gains clearance
+
+    def test_run_b_c_wall_flank_never_a_false_pin(s):
+        """Runs 20261211b (22:04:50-22:05:58, live map (-15.35, -16.80)) and 20261211c (22:25:38-22:26:25, (-16.87, -17.01)): Rover stood with a
+        surface 12-14 cm from the lidar along its whole right flank (a hanging sheet / wall face), open space to the left, ahead and behind, L8 close
+        ahead. With a 17 cm half-width that surface was 5 cm inside the body, every sweep was blocked and the planner gave 'no clear escape' for
+        minutes. The real body is 13 cm half-width (it rolls with walls 13-16 cm beside the lidar), the flank is a light contact, and a slow
+        back-out or a right turn is found with the L8 blocked (no forward roll)."""
+        for name in ("b_20261211_wall_flank_2205", "b_20261211_wall_flank_2205_10", "c_20261211_wall_flank_2226", "c_20261211_wall_flank_2225_38"):
+            pts = fix_pts(name)
+            s.assertGreater(ESC.floor_of(pts), -0.03, name)                       # touching, not sunk into the body
+            s.assertGreater(min(abs(y) for x, y in pts if abs(x) < 0.1), 0.11)    # the flank surface is just outside the real body
+            for fwd in (False, True):
+                p = ESC.plan_escape(pts, fwd_ok=fwd); s.assertIsNotNone(p, (name, fwd)); s.free(pts, p)
+            p = ESC.plan_escape(pts, fwd_ok=False); s.assertTrue(p[0] == "turn" or p[1] == -1, (name, p))   # never forward while L8 is close
 
     def test_boxed_in_gives_up(s):
-        ring = [(r * math.cos(math.radians(a)), r * math.sin(math.radians(a))) for a in range(0, 360, 2) for r in (0.16,)]
-        s.assertIsNone(ESC.plan_escape(ring, True))
+        box = [(x / 100, y) for x in range(-14, 15, 2) for y in (-0.14, 0.14)] + [(x, y / 100) for x in (-0.135, 0.135) for y in range(-14, 15, 2)]   # walls 1-2 cm off the real body on all four sides
+        s.assertIsNone(ESC.plan_escape(box, True))
 
     def test_wall_beside_never_turns_into_it(s):
         wall = [(x / 100, 0.157) for x in range(-100, 101, 2)]

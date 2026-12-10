@@ -2,15 +2,17 @@
 
 The corridor checks in rover_smooth_drive treat a return beside the body (|y| < half-width, x ~ 0) as blocking both
 straight ahead and straight behind, so a body pinned sideways against a jamb could neither roll nor turn (run c wedged
-on a door jamb, run d on a wall at 0.16 m). Here the body is a rectangle (x -REAR..NOSE, y +-HALF_W, lidar at the origin,
-same numbers as the corridor checks) and every candidate motion is swept in small steps: a return may not end up closer
+on a door jamb, run d on a wall at 0.16 m). Here the body is a rectangle (x -REAR..NOSE, y +-BODY_HALF_W, lidar at the origin)
+and every candidate motion is swept in small steps: a return may not end up closer
 to the rectangle than FLOOR = min(MARGIN, closest return now) - TOL. A body already touching a wall (model overlap of a
 centimetre or two) may therefore slide along it but never get closer than it already is. Nothing here skips an obstacle check: it only decides which
 slow escape motion, if any, is safe; with none, Rover gives up cleanly.
 """
 import math
 
-NOSE = 0.12; REAR = 0.12; HALF_W = 0.17     # footprint (lidar frame), as the corridor checks
+NOSE = 0.12; REAR = 0.12                      # body ends from the lidar centre
+BODY_HALF_W = 0.13                            # the body's real half-width (wheel track 0.13 m + wheels): Rover rolls with walls 13-16 cm beside the lidar
+CORR_HALF_W = 0.17                            # half-width of the corridor ahead that must be clear (as the controller's ray checks): the body plus room to steer
 MARGIN = 0.02                                 # m kept clear of every return that is not already closer
 TOL = 0.005                                   # m model noise: a return may not get closer than now by more than this
 LOOK = 0.55                                   # m: returns farther than this cannot be reached by an escape motion
@@ -19,7 +21,7 @@ STEP_M = 0.02; STEP_RAD = math.radians(2.0)
 
 def sdf(x, y):
     """Signed distance from (x, y) to the footprint rectangle (negative inside)."""
-    qx = abs(x - (NOSE - REAR) / 2) - (NOSE + REAR) / 2; qy = abs(y) - HALF_W
+    qx = abs(x - (NOSE - REAR) / 2) - (NOSE + REAR) / 2; qy = abs(y) - BODY_HALF_W
     return math.hypot(max(qx, 0.0), max(qy, 0.0)) if qx > 0 or qy > 0 else max(qx, qy)
 
 
@@ -86,7 +88,7 @@ def closest_after(pts, kappa, sign, l):
 
 ARC_K = 1.0 / 1.2                              # tightest rolling arc (curvature 1/m): firmware differential cap at crawl speed
 ROLL_CAP_M = 0.35                              # longest single escape roll
-TURN_DEEP_M = 0.03; MIN_ROLL_M = 0.10; MIN_TURN_DEG = 20.0; GAIN_M = 0.02
+TURN_DEEP_M = 0.02; MIN_ROLL_M = 0.10; MIN_TURN_DEG = 20.0; GAIN_M = 0.02
 
 
 def ahead_after(pts, kappa, sign, l):
@@ -94,7 +96,7 @@ def ahead_after(pts, kappa, sign, l):
     th, tx, ty = _pose_after(kappa, sign, l); best = 3.0
     for x, y in pts:
         xx, yy = _moved(x, y, th, tx, ty)
-        if xx > 0 and abs(yy) < HALF_W: best = min(best, xx - NOSE)
+        if xx > 0 and abs(yy) < CORR_HALF_W: best = min(best, xx - NOSE)
     return best
 
 
@@ -118,7 +120,7 @@ def plan_escape(pts, fwd_ok=False, room_m=0.24, free_ahead=0.30):   # room_m: tu
        beside the front corner), at its shortest such length (>= 6 cm), shortest first.
     2. Else a roll that at least gains GAIN_M of clearance (longest useful length, >= MIN_ROLL_M), best clearance first.
     3. Else an in-place turn the sweep allows (>= MIN_TURN_DEG; the direction that gains the most clearance, then the more clear arc). With the body
-       already deep in contact (overlapping a return by > TURN_DEEP_M in the model) the turn must also free it (gain >= GAIN_M): rotating one way
+       already deep in contact (a return more than TURN_DEEP_M inside the real body: a wall merely touching the flank is ~0, not deep) the turn must also free it (gain >= GAIN_M): rotating one way
        moves the touching wall away from the footprint (run k end: +6 cm), whereas a ring or a jamb that rotation drags along gains nothing.
        The controller aborts a turn on no rotation, approach, bump or stall.  4. Else None: boxed in, no safe roll or turn exists.
     Returns ('roll', sign, kappa, metres) | ('turn', direction, radians) | None."""
