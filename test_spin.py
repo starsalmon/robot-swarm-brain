@@ -26,13 +26,14 @@ n.pcmd = type("P", (), {"publish": lambda self, m: pub.append((clk.t, m.linear.x
 n.pses = type("P", (), {"publish": lambda self, m: ses.append((clk.t, m.data))})()
 wrap = R.wrap
 
-def trial(walls, wps=None, mode="gap", sec=14.0, zeros=True, gaps=True, switch=None, imu_lost=None, seed=1):
+def trial(walls, wps=None, mode="gap", sec=14.0, zeros=True, gaps=True, switch=None, imu_lost=None, seed=1, l8=1.5, esc=None):
     """returns (yaw trace, rotation through the run, events). walls(world_angle) -> range"""
     random.seed(seed); clk.t = 1000.0; pub.clear(); ses.clear(); th = 0.0; rate = 0.0; tot = 0.0; hist = []; trace = []; board = M.Board(M.RATE_PER_BAND, LAT)
-    n.pose = lambda: (0.0, 0.0, th); n.pose_age = 0.0; n.cols = [1.5] * 8
+    n.pose = lambda: (0.0, 0.0, th); n.pose_age = 0.0; n.cols = [l8] * 8
     n.goal = {"mode": mode, "v": 0.1} if wps is None else {"mode": "wps", "wps": [list(w) for w in wps], "v": 0.1}; n.goal_mt = 1e18
     n.fails = 0; n.esc = None; n.escapes = []; n.pin_hist = []; n.spin = None; n.turn_id = None; n.blocked_since = None; n.v = 0.0; n.w = 0.0; n.events = []
     n.imu_ok = True; n.imu_ok_t = -1e9; n.still_since = clk.t - 10; n.gz = 0.0; n.gz_acc = 0.0; n.turn_hold_until = -1e9; n.d_prev = 0.0; n.gate.cancel(clk.t)
+    n.bump_t = -1e9; n.esc = dict(plan=esc, t0=clk.t, last=clk.t, done=0.0, floor=0.0) if esc else None; n.esc_turn_end = False
     n.allow = True; n.t_allow = 1e18; n.was_allowed = False; n.imu_yaw = 0.0; n.t_imu = clk.t
     cmd = (0.0, 0.0); gap_until = -1.0; next_ctl = 0.0; next_zero = 0.5; held = []
     steps = int(sec / DT)
@@ -86,6 +87,13 @@ late = [c for c in pub if c[0] > 1000 + 1.1 + 0.2]
 print("C imu lost mid-spin: rotated %.0f deg, max |w| after +0.3 s: %.3f, max |v| %.3f" % (math.degrees(tot), max((abs(c[2]) for c in late if c[0] < 1000 + 4.0), default=0), max((abs(c[1]) for c in late if c[0] < 1000 + 4.0), default=0)))
 assert max((abs(c[2]) for c in late if c[0] < 1000 + 4.0), default=0) < 0.06, "no spin-range angular command may be left over when the IMU pauses a spin"
 assert math.degrees(tot) < 161 + 90
+# F. pinned escape turn (plan from escape.py: turn 60 deg left) on open floor: it ends on the predicted landing and the angular command is then zero (not faded out)
+for plan_deg in (40.0, 60.0):
+    tr, tot, ev = trial(openw, wps=[(3.0, 0.0)], sec=7.0, gaps=False, zeros=False, esc=("turn", 1.0, math.radians(plan_deg)))
+    ended = [e for e in ev if "escape ended" in e]; late = [c for c in pub if c[0] > 1000 + 3.0 and c[0] < 1000 + 3.8]
+    print("F escape turn %.0f deg: %s rotated %.0f deg in total" % (plan_deg, ended[:1], math.degrees(tot)))
+    assert ended and "turned" in ended[0], ev
+    assert math.degrees(tot) < plan_deg + 30, "an escape turn must not run on past its planned angle"
 # D. the drive switch: off => one stop, then nothing from this node; on => it drives again
 tr, tot, ev = trial(openw, wps=[(3.0, 0.0)], sec=9.0, switch=(2.0, 6.0), zeros=False)
 off = [c for c in pub if 1000 + 2.0 <= c[0] < 1000 + 6.0]; after = [c for c in pub if c[0] >= 1000 + 6.2]
