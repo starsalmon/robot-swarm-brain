@@ -156,5 +156,5 @@ PY
 ); export GOTO THEN_EXPLORE=1; echo "goto first (live frame): $GOTO (ref $GOTO_REF)"
 fi
 export PREFER_ONLY=${PREFER_ONLY:-}
-PREFER=${PREFER:-} CRUISE=${CRUISE:-0.10} nohup python3 $R/tools/rover_live_map/steer.py $MIN > $S/steer_${NAME}.log 2>&1 &
+PREFER=${PREFER:-} CRUISE=${CRUISE:-0.25} nohup python3 $R/tools/rover_live_map/steer.py $MIN > $S/steer_${NAME}.log 2>&1 &
 echo "run $NAME started: steer ${MIN} min, guard + bag + autosave on"
