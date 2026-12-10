@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Wi-Fi / IMU monitor for runs (inside rover-lidar-slam): one JSON line per second to /tmp/wifimon.jsonl.
-Fields: t, bssid, ch, rssi, miss (agent ping misses), scans, wdisc, imu_n (samples that second), imu_gap (max gap s), x, y (map pose)."""
+Fields: t, bssid, ch, rssi, wdisc (Wi-Fi disconnects), wrsn (last disconnect reason), up/lost (micro-ROS sessions), imu_n (samples that second), imu_gap (max gap s), x, y (map pose)."""
 import json, time, re, rclpy
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Imu
 from std_msgs.msg import String
 rclpy.init(); n = Node("gb_wifimon"); S = {"d": {}, "imu": [], "last": None, "gap": 0.0}
-KEYS = ("bssid", "ch", "rssi", "miss", "scans", "wdisc", "roams", "lost")
+KEYS = ("bssid", "ch", "rssi", "wdisc", "wrsn", "up", "lost")
 def ondiag(m):
     S["d"].update({k: v for k, v in re.findall(r"(\w+)=(\S+)", m.data) if k in KEYS}); S["diag_t"] = time.monotonic()  # merge part=h / part=d
 def onimu(m):
