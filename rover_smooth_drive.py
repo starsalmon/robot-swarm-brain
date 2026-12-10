@@ -17,6 +17,7 @@ from rclpy.qos import qos_profile_sensor_data
 from geometry_msgs.msg import Twist
 from sensor_msgs.msg import Imu, LaserScan
 from std_msgs.msg import Bool, Float32, Float32MultiArray
+from nav_msgs.msg import Odometry
 from tf2_ros import Buffer, TransformListener
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "tools", "rover_live_map"))
 import keepout
@@ -46,7 +47,10 @@ IMU_RESUME_S = E("IMU_RESUME_S", 1.0)   # resume this long after /rover/odom/imu
 SPIN_MAX_RATE = E("SPIN_MAX_RATE", 1.0)   # rad/s gyro; above this the spin power eases back toward SPIN_MIN (never pauses)
 SPIN_W_MAX = E("SPIN_W_MAX", 0.30); SPIN_W_STEP = E("SPIN_W_STEP", 0.03)   # raise spin power per burst while the gyro sees no turn
 SPIN_MIN_RAD = E("SPIN_MIN_RAD", 0.05); SPIN_ESCAPE_S = E("SPIN_ESCAPE_S", 10.0)    # < this per burst = not turning; wedged this long => back out
-SPIN_COAST_K = E("SPIN_COAST_K", 0.45)   # s: predicted extra rotation after the spin command is cut = K * gyro rate (run d: coast/rate 0.48 s median, up to 0.59)
+SPIN_COAST_K = E("SPIN_COAST_K", 0.42)   # s: coast after the cut = K * gyro rate + A * gyro acceleration while still speeding up (fitted on run d + floor tests)
+SPIN_COAST_A = E("SPIN_COAST_A", 0.065)  # s^2
+SPIN_STILL_GZ = E("SPIN_STILL_GZ", 0.15)  # rad/s: gyro must be below this before a goal spin starts
+SPIN_STILL_S = E("SPIN_STILL_S", 0.10)    # s: ... and stay there this long
 SPIN_TOL_DEG = E("SPIN_TOL_DEG", 10.0)  # goal turn: stop when the predicted landing is within this of the target heading
 SPIN_POWER_S = E("SPIN_POWER_S", 1.0)   # spins are one continuous turn; each SPIN_POWER_S with < SPIN_MIN_RAD turned => more power
 COAST_S = E("COAST_S", 0.35); STALE_S = E("STALE_S", 1.0)
@@ -99,6 +103,9 @@ class Smooth(Node):
         s.create_subscription(Imu, "/rover/imu/stamped", s.on_imu, qos_profile_sensor_data)
         s.batt = None
         s.create_subscription(Float32, "/rover/battery/voltage", lambda m: setattr(s, "batt", m.data), q)
+        s.wheel_v = None; s.t_wheel = -1e9
+        s.create_subscription(Odometry, "/rover/odom/wheel", s.on_wheel, qos_profile_sensor_data)
+        s.still_since = time.monotonic() - 10.0   # assume stopped at startup; cleared as soon as gyro or wheels move
         s.pcmd = s.create_publisher(Twist, "/cmd_vel", 10)
         s.pses = s.create_publisher(Bool, "/rover/session", 10)
         s.tfb = Buffer(); TransformListener(s.tfb, s)
@@ -110,7 +117,13 @@ class Smooth(Node):
         s.get_logger().info("rover_smooth_drive up")
 
     def on_imu(s, m):
-        s.t_imu = time.monotonic(); s.gz = m.angular_velocity.z
+        s.t_imu = time.monotonic()
+        g_prev = s.gz; s.gz = m.angular_velocity.z
+        dtg = s.t_imu - getattr(s, "gz_t", s.t_imu)
+        if 0.005 < dtg < 0.2:
+            a = (s.gz - g_prev) / dtg
+            s.gz_acc = 0.6 * getattr(s, "gz_acc", 0.0) + 0.4 * a   # rad/s^2, lightly smoothed
+        s.gz_t = s.t_imu
         q = m.orientation
         if q.w != 0.0 or q.z != 0.0: s.imu_yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
 
@@ -118,6 +131,8 @@ class Smooth(Node):
         if m.data and not s.imu_ok: s.imu_ok_t = time.monotonic()
         if not m.data and s.imu_ok: s.ev("imu lost")
         s.imu_ok = m.data
+    def on_wheel(s, m):
+        s.wheel_v = m.twist.twist.linear.x; s.t_wheel = time.monotonic()
     def on_scan(s, m): s.scan = m; s.t_scan = time.monotonic()
     def on_cols(s, m): s.cols = list(m.data); s.t_cols = time.monotonic(); s.l8_stale_ev = False
     def note(s, k): s.events = (s.events + [time.strftime("%H:%M:%S ") + k])[-10:]   # status event only: ev() also starts the bump recovery
@@ -206,6 +221,12 @@ class Smooth(Node):
 
     def step(s):
         now = time.monotonic(); dt = 0.05; s.read_goal(); p = s.pose()
+        wheel_fresh = s.wheel_v is not None and now - s.t_wheel < 0.5
+        speed = abs(s.wheel_v) if wheel_fresh else abs(s.v)   # measured wheel speed when fresh, else the commanded roll
+        if abs(s.gz) < SPIN_STILL_GZ and speed <= SPIN_V_OK:
+            if s.still_since is None: s.still_since = now
+        else:
+            s.still_since = None
         if p is not None:
             if s.last_xy is not None:
                 d = math.hypot(p[0] - s.last_xy[0], p[1] - s.last_xy[1])
@@ -268,12 +289,16 @@ class Smooth(Node):
             goal_turn = 0 if s.esc is not None else s.gate.update(want, room, now) if (mode in ("wps", "heading") and s.spin is None and not s.blocked_since) or getattr(s, "turn_id", None) == s.spin_t else 0
             if goal_turn and s.spin is None:      # carrot behind: one continuous in-place turn, direction fixed for the turn
                 s.spin = goal_turn; s.spin_t = now; s.turn_id = now; s.note("turn %+.0f deg" % math.degrees(want))
+            elif mode == "heading" and s.spin is None and want is not None and room and abs(want) > math.radians(TURN_ON_DEG):
+                # heading goal past the in-place threshold: do not roll forward first (floor test 1 rolled ~15 deg before the spin)
+                s.spin = 1.0 if want >= 0 else -1.0; s.spin_t = now; s.turn_id = now; s.gate.dir = s.spin
+                s.note("turn %+.0f deg" % math.degrees(want))
             if s.esc is not None: tv, tw, why = s.escape_step(now, pts, l8)
             elif s.spin is not None:                 # in-place turn (carrot behind, or a dead end): continuous, gyro-rate capped
                 if getattr(s, "sp_id", None) != s.spin_t:   # new turn: reset gyro bookkeeping
                     s.sp_id = s.spin_t; s.sp_w = SPIN_W; s.sp_rot = 0.0; s.sp_win = 0.0; s.sp_wt = now; s.sp_near = near
                     s.sp_yaw0 = s.imu_yaw; s.sp_turned = 0.0; s.sp_prev_yaw = s.imu_yaw
-                    s.sp_target = abs(want) if (getattr(s, "turn_id", None) == s.spin_t and want is not None) else None   # goal turn: heading change wanted, IMU yaw from the start
+                    s.sp_armed = False; s.sp_still_t = None; s.sp_target = None
                 if s.imu_yaw is not None and getattr(s, "sp_prev_yaw", None) is not None:
                     s.sp_turned += wrap(s.imu_yaw - s.sp_prev_yaw) * (1.0 if s.spin > 0 else -1.0)   # progress along the turn direction, from IMU yaw
                 s.sp_prev_yaw = s.imu_yaw
@@ -288,6 +313,14 @@ class Smooth(Node):
                     mag = SPIN_MIN + (s.sp_w - SPIN_MIN) * max(0.0, min(1.0, (abs(math.degrees(want)) - TURN_OFF_DEG) / SPIN_EASE_DEG))
                 tw = math.copysign(max(SPIN_MIN, mag), s.spin); why = "spin"
                 if abs(s.v) > SPIN_V_OK: tw = 0.0; why = "spin settle"   # roll eases to a stop first, then the spin starts as one motion
+                if (getattr(s, "turn_id", None) == s.spin_t) and why != "spin settle" and not getattr(s, "sp_armed", False):
+                    # still_since is maintained every step from gyro + wheel speed, so a Rover that was already stopped starts at once
+                    if s.still_since is None or now - s.still_since < SPIN_STILL_S:
+                        tw = 0.0; why = "spin settle"   # wait until Rover is stopped (low gyro, low speed) before the spin starts
+                if why == "spin" and (getattr(s, "turn_id", None) == s.spin_t) and not getattr(s, "sp_armed", False):
+                    s.sp_armed = True   # spin really starts now: capture the heading change still wanted and the IMU yaw
+                    s.sp_turned = 0.0; s.sp_prev_yaw = s.imu_yaw
+                    s.sp_target = abs(want) if want is not None else None
                 is_goal = getattr(s, "turn_id", None) == s.spin_t
                 if near >= SWEEP_R: s.sp_near = min(s.sp_near, near)
                 if swing_blocked(near, s.sp_near, SWEEP_R):                       # stop turning before a corner catches it (run c wedged on a door jamb)
@@ -297,7 +330,8 @@ class Smooth(Node):
                 elif is_goal and s.sp_target is not None and s.imu_yaw is not None and why == "spin":
                     # Predicted landing = turned so far + coast (momentum + latency) at the current gyro rate.
                     rate = max(0.0, s.gz * (1.0 if s.spin > 0 else -1.0))
-                    landing = s.sp_turned + SPIN_COAST_K * rate
+                    acc = getattr(s, "gz_acc", 0.0) * (1.0 if s.spin > 0 else -1.0)
+                    landing = s.sp_turned + SPIN_COAST_K * rate + SPIN_COAST_A * max(0.0, acc)
                     if landing >= s.sp_target - math.radians(SPIN_TOL_DEG) or s.sp_turned >= s.sp_target:
                         s.spin = None; s.gate.cancel(now); s.w = 0.0; tw = 0.0; s.turn_hold_until = now + 1.2   # cut now; hold still while the wheels coast to a stop
                         s.note("turn cut: turned %.0f predicted %.0f target %.0f deg" % (math.degrees(s.sp_turned), math.degrees(landing), math.degrees(s.sp_target)))
@@ -346,6 +380,7 @@ class Smooth(Node):
         elif why in ("escape roll", "escape turn"): s.w = tw   # fixed slow command, no slew
         elif why == "backoff": s.w = 0.0   # back out straight
         else: s.w += max(-W_SLEW * dt, min(W_SLEW * dt, tw - s.w))
+        if why == "spin settle": s.v = 0.0   # waiting for Rover to stop before the spin: command no forward motion
         if now < getattr(s, "turn_hold_until", -1e9):   # just cut a goal turn: stay stopped until the coast is over (no forward roll, no new spin)
             s.v = 0.0; s.w = 0.0; s.spin = None
         active = mode != "stop" and (abs(s.v) > 0.005 or abs(s.w) > 0.005)
