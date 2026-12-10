@@ -7,7 +7,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rclpy
 from sensor_msgs.msg import LaserScan
 import rover_smooth_drive as R
-rclpy.init(); n = R.Smooth(); out = []
+rclpy.init(); n = R.Smooth(); out = []; n.allow = True; n.t_allow = 1e18   # drive switch on (the HA bridge is not running here)
 n.pcmd = type("P", (), {"publish": lambda self, m: out.append((m.linear.x, m.angular.z))})()
 n.pses = type("P", (), {"publish": lambda self, m: None})()
 def scan(walls):

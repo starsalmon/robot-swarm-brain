@@ -51,6 +51,11 @@ class GoalProgress:
         """Goal given up (blacklisted): forget it."""
         s.goal = None
 
+    def pause(s, dt):
+        """Rover is held stopped from outside (HA drive switch off) for dt s: that time does not count against any goal."""
+        if s.goal is not None: s.t0 += dt; s.t_best += dt; s.deadline += dt
+        for h in s.hist: h["t0"] += dt; h["t_best"] += dt; h["deadline"] += dt; h["t"] += dt
+
 
 class Immobility:
     """Run-ending condition for steer.py: Rover is truly unable to move. Not one goal failing (that only blacklists the goal):
@@ -62,3 +67,7 @@ class Immobility:
         if s.anchor is None or math.hypot(pos[0] - s.anchor[0], pos[1] - s.anchor[1]) > s.move_m:
             s.anchor = tuple(pos); s.t0 = now; s.f0 = fails; return False
         return now - s.t0 >= s.still_s and fails - s.f0 >= s.min_fails
+
+    def pause(s, dt):
+        """Held stopped from outside (HA drive switch off) for dt s: not time spent unable to move."""
+        s.t0 += dt
