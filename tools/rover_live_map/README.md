@@ -18,7 +18,7 @@ The pilot keeps doing its 20 Hz lidar/L8/bump safety checks. Nothing here touche
 Stop-start bursts smeared the map, so live mapping now uses a continuous controller:
 
 - `rover_smooth_drive.py` (repo root; `smooth_start.sh` / `smooth_end.sh`): 20 Hz `/cmd_vel`, follow-the-gap over
-  body-wide lidar corridors biased to a goal, eased accel/decel, cruise ~0.13 m/s, gentle arcs (angular.z slewed and
+  body-wide lidar corridors biased to a goal, eased accel/decel, cruise command 0.25 (~66% actual PWM), gentle arcs (angular.z slewed and
   capped at the firmware mix's 0.06 differential), slows near obstacles, stops on corridor < 0.20 m / L8 / bump / stall,
   coasts at 0.06 m/s on a lidar gap > 0.35 s and stops after 1 s. On a path (`wp_follow.py`): pure pursuit on the
   pruned path (straight legs, carrot 0.9 m ahead), rolling corners on its ~1.2 m minimum arc at the slowest speed; the
