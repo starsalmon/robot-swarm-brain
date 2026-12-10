@@ -46,6 +46,8 @@ IMU_RESUME_S = E("IMU_RESUME_S", 1.0)   # resume this long after /rover/odom/imu
 SPIN_MAX_RATE = E("SPIN_MAX_RATE", 1.0)   # rad/s gyro; above this the spin power eases back toward SPIN_MIN (never pauses)
 SPIN_W_MAX = E("SPIN_W_MAX", 0.30); SPIN_W_STEP = E("SPIN_W_STEP", 0.03)   # raise spin power per burst while the gyro sees no turn
 SPIN_MIN_RAD = E("SPIN_MIN_RAD", 0.05); SPIN_ESCAPE_S = E("SPIN_ESCAPE_S", 10.0)    # < this per burst = not turning; wedged this long => back out
+SPIN_COAST_K = E("SPIN_COAST_K", 0.45)   # s: predicted extra rotation after the spin command is cut = K * gyro rate (run d: coast/rate 0.48 s median, up to 0.59)
+SPIN_TOL_DEG = E("SPIN_TOL_DEG", 10.0)  # goal turn: stop when the predicted landing is within this of the target heading
 SPIN_POWER_S = E("SPIN_POWER_S", 1.0)   # spins are one continuous turn; each SPIN_POWER_S with < SPIN_MIN_RAD turned => more power
 COAST_S = E("COAST_S", 0.35); STALE_S = E("STALE_S", 1.0)
 NOSE = 0.12; HALF_W = 0.17; SELF_M = 0.12
@@ -93,7 +95,7 @@ class Smooth(Node):
         s.imu_ok = True; s.imu_ok_t = time.monotonic()   # last time imu_ok went true
         s.crumbs = []; s.paused_t = None; s.rt_tgt = None   # last-good-link breadcrumbs (see RETREAT_*)
         s.create_subscription(Bool, "/rover/odom/imu_ok", s.on_imu_ok, 10)
-        s.t_imu = time.monotonic(); s.gz = 0.0
+        s.t_imu = time.monotonic(); s.gz = 0.0; s.imu_yaw = None   # yaw from the IMU orientation (fresh, no SLAM lag)
         s.create_subscription(Imu, "/rover/imu/stamped", s.on_imu, qos_profile_sensor_data)
         s.batt = None
         s.create_subscription(Float32, "/rover/battery/voltage", lambda m: setattr(s, "batt", m.data), q)
@@ -109,6 +111,8 @@ class Smooth(Node):
 
     def on_imu(s, m):
         s.t_imu = time.monotonic(); s.gz = m.angular_velocity.z
+        q = m.orientation
+        if q.w != 0.0 or q.z != 0.0: s.imu_yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
 
     def on_imu_ok(s, m):
         if m.data and not s.imu_ok: s.imu_ok_t = time.monotonic()
@@ -261,13 +265,18 @@ class Smooth(Node):
             _, d, cl = best
             near = min((math.hypot(x, y) for x, y in pts), default=9.0); room = near >= SWEEP_R
             if s.esc is not None and now - s.esc["last"] > 0.5: s.esc = None   # a bump/stall/stale step interrupted it: re-plan from scratch
-            goal_turn = 0 if s.esc is not None else s.gate.update(want, room, now) if (mode == "wps" and s.spin is None and not s.blocked_since) or getattr(s, "turn_id", None) == s.spin_t else 0
+            goal_turn = 0 if s.esc is not None else s.gate.update(want, room, now) if (mode in ("wps", "heading") and s.spin is None and not s.blocked_since) or getattr(s, "turn_id", None) == s.spin_t else 0
             if goal_turn and s.spin is None:      # carrot behind: one continuous in-place turn, direction fixed for the turn
                 s.spin = goal_turn; s.spin_t = now; s.turn_id = now; s.note("turn %+.0f deg" % math.degrees(want))
             if s.esc is not None: tv, tw, why = s.escape_step(now, pts, l8)
             elif s.spin is not None:                 # in-place turn (carrot behind, or a dead end): continuous, gyro-rate capped
                 if getattr(s, "sp_id", None) != s.spin_t:   # new turn: reset gyro bookkeeping
                     s.sp_id = s.spin_t; s.sp_w = SPIN_W; s.sp_rot = 0.0; s.sp_win = 0.0; s.sp_wt = now; s.sp_near = near
+                    s.sp_yaw0 = s.imu_yaw; s.sp_turned = 0.0; s.sp_prev_yaw = s.imu_yaw
+                    s.sp_target = abs(want) if (getattr(s, "turn_id", None) == s.spin_t and want is not None) else None   # goal turn: heading change wanted, IMU yaw from the start
+                if s.imu_yaw is not None and getattr(s, "sp_prev_yaw", None) is not None:
+                    s.sp_turned += wrap(s.imu_yaw - s.sp_prev_yaw) * (1.0 if s.spin > 0 else -1.0)   # progress along the turn direction, from IMU yaw
+                s.sp_prev_yaw = s.imu_yaw
                 rot = abs(s.gz) * dt; s.sp_rot += rot; s.sp_win += rot
                 if abs(s.v) > SPIN_V_OK: s.sp_wt = now; s.sp_win = 0.0   # still settling from a roll: not a stalled spin
                 if now - s.sp_wt >= SPIN_POWER_S:  # no rotation on the gyro => more power (carpet), never into a contact
@@ -285,6 +294,13 @@ class Smooth(Node):
                     s.spin = None; s.gate.cancel(now); s.escapes = [e for e in getattr(s, "escapes", []) if now - e < 120] + [now]
                     if len(s.escapes) > 2: why = s.fail_goal("turn blocked repeatedly")
                     else: s.bump_t = now - 0.6; s.ev("turn blocked (%.2f m): backing out" % near); why = "backoff"
+                elif is_goal and s.sp_target is not None and s.imu_yaw is not None and why == "spin":
+                    # Predicted landing = turned so far + coast (momentum + latency) at the current gyro rate.
+                    rate = max(0.0, s.gz * (1.0 if s.spin > 0 else -1.0))
+                    landing = s.sp_turned + SPIN_COAST_K * rate
+                    if landing >= s.sp_target - math.radians(SPIN_TOL_DEG) or s.sp_turned >= s.sp_target:
+                        s.spin = None; s.gate.cancel(now); s.w = 0.0; tw = 0.0; s.turn_hold_until = now + 1.2   # cut now; hold still while the wheels coast to a stop
+                        s.note("turn cut: turned %.0f predicted %.0f target %.0f deg" % (math.degrees(s.sp_turned), math.degrees(landing), math.degrees(s.sp_target)))
                 elif is_goal:
                     if not s.gate.turning(): s.spin = None
                     elif now - s.spin_t > 15: s.spin = None; s.gate.cancel(now)
@@ -330,6 +346,8 @@ class Smooth(Node):
         elif why in ("escape roll", "escape turn"): s.w = tw   # fixed slow command, no slew
         elif why == "backoff": s.w = 0.0   # back out straight
         else: s.w += max(-W_SLEW * dt, min(W_SLEW * dt, tw - s.w))
+        if now < getattr(s, "turn_hold_until", -1e9):   # just cut a goal turn: stay stopped until the coast is over (no forward roll, no new spin)
+            s.v = 0.0; s.w = 0.0; s.spin = None
         active = mode != "stop" and (abs(s.v) > 0.005 or abs(s.w) > 0.005)
         m = Twist(); m.linear.x = s.v if active else 0.0; m.angular.z = s.w if active else 0.0
         if not active: s.w = 0.0
