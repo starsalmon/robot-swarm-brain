@@ -110,7 +110,7 @@ class Smooth(Node):
         s.wheel_v = None; s.t_wheel = -1e9
         s.create_subscription(Odometry, "/rover/odom/wheel", s.on_wheel, qos_profile_sensor_data)
         s.still_since = time.monotonic() - 10.0   # assume stopped at startup; cleared as soon as gyro or wheels move
-        s.allow = False; s.t_allow = -1e9; s.was_allowed = False; s.turn_hold_until = -1e9
+        s.allow = False; s.t_allow = -1e9; s.was_allowed = False; s.turn_hold_until = -1e9; s.esc_turn_end = False
         s.create_subscription(Bool, "/fleet/allow_drive", s.on_allow, 10)
         s.pcmd = s.create_publisher(Twist, "/cmd_vel", 10)
         s.pses = s.create_publisher(Bool, "/rover/session", 10)
@@ -346,9 +346,7 @@ class Smooth(Node):
                     else: s.bump_t = now - 0.6; s.ev("turn blocked (%.2f m): backing out" % near); why = "backoff"
                 elif is_goal and s.sp_target is not None and s.imu_yaw is not None and why == "spin":
                     # Predicted landing = turned so far + coast (momentum + latency) at the current gyro rate.
-                    rate = max(0.0, s.gz * (1.0 if s.spin > 0 else -1.0))
-                    acc = getattr(s, "gz_acc", 0.0) * (1.0 if s.spin > 0 else -1.0) if now - getattr(s, "gz_t", -1e9) < 0.1 else 0.0   # no accel from a stale IMU
-                    landing = s.sp_turned + rate * min(now - s.t_imu, IMU_GAP_S) + SPIN_COAST_K * rate + SPIN_COAST_A * max(0.0, acc)   # + the turn since the last IMU sample
+                    landing = s.sp_turned + s.coast_rad(now, s.spin)
                     if landing >= s.sp_target - math.radians(SPIN_TOL_DEG) or s.sp_turned >= s.sp_target:
                         s.spin = None; s.gate.cancel(now)   # cut now; the spin-exit hold below keeps the wheels quiet while they coast to a stop
                         s.note("turn cut: turned %.0f predicted %.0f target %.0f deg" % (math.degrees(s.sp_turned), math.degrees(landing), math.degrees(s.sp_target)))
@@ -398,9 +396,11 @@ class Smooth(Node):
         if s.spin is not None and why in ("spin", "spin settle"): s.w = tw
         elif why in ("escape roll", "escape turn"): s.w = tw   # fixed slow command, no slew
         elif why == "backoff": s.w = 0.0   # back out straight
+        elif abs(s.w) > W_MAX + 1e-9 and abs(tw) <= W_MAX: s.w = tw   # a rotation command (spin, escape turn) ends at zero, it is never faded out: the drive board spins in place for any |w| >= 0.06 at v < 0.04
         else: s.w += max(-W_SLEW * dt, min(W_SLEW * dt, tw - s.w))
         if why == "spin settle": s.v = 0.0   # waiting for Rover to stop before the spin: command no forward motion
-        if spin0 is not None and s.spin is None and why != "backoff":   # a spin ended, however: no leftover angular command, no roll until the coast is over
+        esc_turn_ended = getattr(s, "esc_turn_end", False); s.esc_turn_end = False
+        if (spin0 is not None and s.spin is None and why != "backoff") or esc_turn_ended:   # a spin ended, however: no leftover angular command, no roll until the coast is over
             s.turn_hold_until = now + SPIN_HOLD_S; s.v = 0.0; s.w = 0.0
         active = mode != "stop" and (abs(s.v) > 0.005 or abs(s.w) > 0.005)
         m = Twist(); m.linear.x = s.v if active else 0.0; m.angular.z = s.w if active else 0.0
@@ -445,14 +445,21 @@ class Smooth(Node):
         if s.ray(0.0, pts, -1) > STOP_M: s.bump_t = now - 0.6; s.ev("no room to turn: backing out"); return "backoff"   # no swept plan: the plain straight back-off (rear corridor checked), as before
         return s.fail_goal("pinned, no clear escape")
 
+    def coast_rad(s, now, sign):
+        """Turn still to come in direction sign (+1 left) if the wheels were released now: the turn since the last IMU sample + the coast
+        (SPIN_COAST_K x gyro rate + SPIN_COAST_A x gyro acceleration while still speeding up; no acceleration from a stale IMU)."""
+        sg = 1.0 if sign > 0 else -1.0; rate = max(0.0, s.gz * sg)
+        acc = getattr(s, "gz_acc", 0.0) * sg if now - getattr(s, "gz_t", -1e9) < 0.1 else 0.0
+        return rate * min(now - s.t_imu, IMU_GAP_S) + SPIN_COAST_K * rate + SPIN_COAST_A * max(0.0, acc)
+
     def escape_step(s, now, pts, l8):
         """One 20 Hz step of the chosen escape; returns (tv, tw, why). Ends (stops) on completion or any approach/stall."""
         e = s.esc; e["last"] = now; p = e["plan"]; el = now - e["t0"]; dt = 0.05
-        def end(m): s.esc = None; s.note("escape ended: " + m); return 0.0, 0.0, "stop: escape " + m
+        def end(m): s.esc = None; s.esc_turn_end = p[0] == "turn"; s.note("escape ended: " + m); return 0.0, 0.0, "stop: escape " + m
         if el > ESC_MAX_S: return end("timeout")
         if p[0] == "turn":
             e["done"] += abs(s.gz) * dt
-            if e["done"] >= p[2]: return end("turned")
+            if e["done"] + s.coast_rad(now, p[1]) >= p[2]: return end("turned")   # the turn it will have made once the wheels have coasted to a stop
             if el > 2.0 and e["done"] < 0.05: return end("not turning")              # never raise power into a contact
             if ESC.turn_clear(pts, p[1], 8.0, e["floor"]) < math.radians(6): return end("blocked")
             return 0.0, math.copysign(max(SPIN_MIN, SPIN_W), p[1]), "escape turn"
