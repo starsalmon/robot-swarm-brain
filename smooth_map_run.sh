@@ -116,7 +116,7 @@ docker cp $R/tools/rover_live_map/wifimon.py rover-lidar-slam:/tmp/wifimon.py; d
 pkill -f "ping -D -i 0.2 192.168.3.(71|241|130)" 2>/dev/null; nohup ping -D -i 0.2 192.168.3.71 > $S/ping_${NAME}.txt 2>&1 &
 nohup ping -D -i 0.2 192.168.3.241 > $S/ping241_${NAME}.txt 2>&1 &
 nohup ping -D -i 0.2 192.168.3.130 > $S/ping130_${NAME}.txt 2>&1 &
-# Per-board link log (AP/BSSID, RSSI, roams incl. link-quality roams, frame ages, map pose) at 1 Hz;
+# Per-board link log (AP/BSSID, RSSI, Wi-Fi disconnects, micro-ROS sessions, frame ages, map pose) at 1 Hz;
 # smooth_end.sh copies it to $S/linklog_${NAME}.jsonl.
 docker cp $R/tools/rover_live_map/linklog.py rover-lidar-slam:/tmp/linklog.py; docker exec rover-lidar-slam pkill -f "python3 /tmp/linklog[.]py"; docker exec rover-lidar-slam rm -f /tmp/linklog.jsonl; echo "$NAME" > $S/linklog.name
 docker exec -d rover-lidar-slam bash -lc "source /opt/ros/jazzy/setup.bash; python3 /tmp/linklog.py /tmp/linklog.jsonl"
