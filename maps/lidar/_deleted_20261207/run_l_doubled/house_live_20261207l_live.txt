@@ -1,0 +1,6 @@
+map 365x426 cells  resolution=0.050 m
+size 18.25 x 21.30 m
+origin (-6.601, -15.591)
+cells occupied=6689 free=38418 unknown=110383
+occupied bbox cells x=0..364 y=31..424
+occupied bbox m: x=-6.60..11.60 y=-14.04..5.61

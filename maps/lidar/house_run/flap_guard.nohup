@@ -1,0 +1,4 @@
+19:47:34 flap_guard up pid 896876 STABLE_S=8 (pauses only after Go)
+20:37:27 flap_guard exit
+20:39:21 flap_guard up pid 1008635 STABLE_S=8 (pauses only after Go)
+21:06:13 flap_guard exit

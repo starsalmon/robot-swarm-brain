@@ -1,0 +1,7 @@
+map 329x232 cells  resolution=0.050 m
+size 16.45 x 11.60 m
+origin (-9.533, -4.876)
+cells occupied=1773 free=16517 unknown=58038
+base_link in map: x=-6.101 y=4.247 yaw_deg=-8.0
+occupied bbox cells x=0..328 y=1..226
+occupied bbox m: x=-9.53..6.87 y=-4.83..6.42

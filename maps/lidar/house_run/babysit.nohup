@@ -1,0 +1,12 @@
+18:11:01 babysit up pid 785857 (MAXREP=2 VMIN=0)
+18:11:07 pre-restart map match: {"ok": true, "pose": [1.972388988585251, 4.52209833926488, 2.3982500762768906], "n_scans": 10, "have_map": true, "match": 0.791, "endpoints": 4859, "endpoints_i
+18:11:07 START run #1 (MAP_MODE=continue)
+18:11:07 AEDT === house explore start (MAP_MODE=continue PREFLIGHT_ONLY=0) ===
+18:11:16 AEDT preflight: {"allow": true, "batt": 7.47, "tof_front": 3.885, "scan_live": true, "scan_sync_live": true, "map": {"w": 227, "h": 119, "res": 0.05000000074505806, "free": 1057, "occ": 139}, "behaviour_live": true, "go": false, "state": "EXPLORE", "why": "stopped \u2014 press Go (WEDGED #4: cmd v=0.14 w=-0.10 for 2.5s, odom moved 0.0 cm / 0.0 deg (odom age 0.0s), rear=4.1 -> motors stopped)", "lidar_ahead": 3.74, "lidar_guard_off": false, "behaviour_has_map_explore": true, "imu_mpu": 1, "imu_ok": true}
+18:11:24 AEDT map match: {"ok": true, "pose": [1.972388988585251, 4.52209833926488, 2.388275256228126], "n_scans": 10, "have_map": true, "match": 0.785, "endpoints": 4845, "endpoints_in_known": 1988, "map_size_m": [11.35, 5.95], "free": 1057, "occupied": 139, "why": "scan agrees with existing map"}
+18:11:24 AEDT continuing the existing map
+18:11:24 AEDT starting watchdog + supervisor (Go tap comes from the supervisor). Stop any time: touch /data/swarm/robot-swarm-brain/maps/lidar/house_run/stop.flag
+18:11:24 AEDT started (pid 786595). Logs: /data/swarm/robot-swarm-brain/maps/lidar/house_run/supervisor.log  /data/swarm/robot-swarm-brain/maps/lidar/house_run/frontier.log  picture: /data/swarm/robot-swarm-brain/maps/lidar/house_run/frontier_latest.png
+18:12:44 supervisor exited: physically wedged: WEDGED #4: cmd v=0.10 w=0.12 for 2.5s, odom moved 0.0 cm / 1.2 deg (odom age 0.0s), rear=nan -> motors stopped)
+18:12:54 pre-restart map match: {"ok": false, "pose": [0.7749701220913696, 5.267705130893638, 1.5600539444071937], "n_scans": 11, "have_map": true, "match": 0.305, "endpoints": 4924, "endpoint
+18:12:54 HALT: map match failed before restart (not restarting, would smear)

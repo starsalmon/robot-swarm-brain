@@ -1,0 +1,2 @@
+#!/bin/bash
+docker exec fleet-brain bash -lc "source /opt/ros/jazzy/setup.bash; $*"

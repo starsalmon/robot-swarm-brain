@@ -1,0 +1,7 @@
+image: house_full_20261209d_auto0030.pgm
+mode: trinary
+resolution: 0.050
+origin: [-2.158, -4.836, 0]
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.196

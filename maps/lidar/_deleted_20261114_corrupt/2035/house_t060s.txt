@@ -1,0 +1,6 @@
+map 292x308 cells  resolution=0.050 m
+size 14.60 x 15.40 m
+origin (-6.730, -1.826)
+cells occupied=2286 free=19761 unknown=67889
+occupied bbox cells x=0..291 y=0..307
+occupied bbox m: x=-6.73..7.82 y=-1.83..13.52

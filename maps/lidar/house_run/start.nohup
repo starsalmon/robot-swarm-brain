@@ -1,0 +1,146 @@
+20:58:29 AEDT supervisor start duration=1200s snapshot_every=180s
+20:58:30 AEDT status node docker exec pid=1069289
+20:58:33 AEDT preflight allow=True (untouched) session=False go=False state=EXPLORE why=stopped — press Go batt=7.217239856719971 tof={'front': 0.344, 'fl': 0.334, 'fr': 0.33, 'left': nan, 'right': 0.14, 'l8_min': 0.33, 'l8': [0.334, 0.348, 0.361, 0.357, 0.35, 0.344, 0.336, 0.33]} scan={'n': 500, 'valid': 495, 'min': 0.117, 'max': 5.804} scan_age=0.08808350563049316 pose=None map={'w': 498, 'h': 327, 'res': 0.05000000074505806, 'origin': [-6.190225411770168, -3.0331206262402177], 'occ': 6221, 'free': 39683, 'unk': 116942, 'size_m': [24.900000371038914, 16.350000243633986]}
+20:58:33 AEDT lidar health st=ok age=0.15317201614379883 topics=['scan', 'scan_sync']
+20:58:34 AEDT frontier planner start rc=0 
+20:58:37 AEDT frontier planner: {"wall_t": 1794650317.403121, "state": "goal", "pose": [18.323, 3.901, -0.079], "pose_age": 0.0, "map_age": 0.01, "visited_m2": 29.72, "n_goals": 1, "blacklist": [], "plan_ms": 473, "n_frontier_cells": 1025, "n_clusters": 31, "goal": [18.38, 2.79], "path_m": 6.01, "candidates": [[18.38, 2.79, 6.01], [14.68, 0.79, 7.83], [12.48, -0.26, 9.11], [15.28, -1.31, 9.54], [13.08, -1.71, 10.73], [14.93, -2.31, 11.49], [9.53, 2.29, 14.45], [9.43, 2.44, 14.87]], "plan_age": 0.6, "bearing_deg": 78.4, "look_m": 0.04}
+20:58:37 AEDT saving snapshot house_before
+20:58:40 AEDT snapshot house_before ok=True
+map 498x327 cells  resolution=0.050 m
+size 24.90 x 16.35 m
+origin (-6.190, -3.033)
+cells occupied=6221 free=39683 unknown=116942
+base_link in map: x=18.323 y=3.901 yaw_deg=-4.6
+occupied bbox cells x=0..497 y=1..305
+occupied bbox m: x=-6.19..18.66 y=-2.98..12.22
+wrote /maps/lidar/house_before.png
+20:58:40 AEDT publishing Go tap to start existing explore session
+20:58:44 AEDT go pub rc=0 published button subs=2 need=2
+
+20:58:44 AEDT session started go=True session=True why=explore: blocked 0.08 m, pivot left | BOXED: backing up (rear 1.50 m) v=-0.12 cmd={'v': -0.12, 'w': 0.0} odom={'x': 18.490712179321683, 'y': 10.131687291810591, 'z': 0.0}
+20:58:44 AEDT motion confirmed v=-0.12 w=0.0 cmd={'v': -0.12, 'w': 0.0} odom={'x': 18.490712179321683, 'y': 10.131687291810591, 'z': 0.0} pose={'x': 18.28268319933914, 'y': 3.900292260248663, 'yaw_deg': 4.163769714449074} why=explore: blocked 0.08 m, pivot left | BOXED: backing up (rear 1.50 m)
+20:58:44 AEDT run 0s go=True ses=True v=-0.12 w=0.0 why=explore: blocked 0.08 m, pivot left | BOXED: backing up (rear 1.50 m) front=0.367 left=0.659 right=0.106 batt=7.195228576660156 lidar=ok:0.146 cmd={'v': -0.12, 'w': 0.0} odom={'x': 18.490712179321683, 'y': 10.131687291810591, 'z': 0.0} pose={'x': 18.28268319933914, 'y': 3.900292260248663, 'yaw_deg': 4.163769714449074} free=39683 frontier=goal goal=[18.38, 2.79] brg=21.5 path=6.01 goals=1 fcells=1025 visited_m2=29.73 bl=0 age=0.0
+20:58:54 AEDT run 10s go=True ses=True v=0.0 w=-0.14 why=recover (stall): pivot right front=0.486 left=nan right=0.69 batt=7.170843601226807 lidar=ok:0.414 cmd={'v': 0.0, 'w': -0.14} odom={'x': 18.347470979035435, 'y': 10.140615721481595, 'z': 0.0} pose={'x': 17.995098078762933, 'y': 4.0331249336998845, 'yaw_deg': 87.4847803575324} free=39683 frontier=goal goal=[18.38, 2.79] brg=132.1 path=4.82 goals=1 fcells=1027 visited_m2=29.79 bl=0 age=0.5
+20:59:05 AEDT run 20s go=True ses=True v=-0.12 w=0.0 why=explore: blocked 0.07 m, pivot right | BOXED: backing up (rear 1.66 m) front=0.356 left=nan right=nan batt=7.075118064880371 lidar=ok:0.459 cmd={'v': -0.12, 'w': 0.0} odom={'x': 18.331543957659246, 'y': 9.518877968310544, 'z': 0.0} pose={'x': 17.930036941218745, 'y': 3.220298521322174, 'yaw_deg': -37.67580568606409} free=39683 frontier=goal goal=[18.38, 2.79] brg=-22.0 path=3.7 goals=1 fcells=1026 visited_m2=29.84 bl=0 age=0.0
+20:59:15 AEDT run 30s go=True ses=True v=0.095 w=0.12 why=explore[map]: goal +100 deg, arcing to it (ahead 0.54 m) front=0.738 left=nan right=0.505 batt=7.098280429840088 lidar=ok:0.283 cmd={'v': 0.095, 'w': 0.12} odom={'x': 17.90870609052732, 'y': 8.967465441404004, 'z': 0.0} pose={'x': 17.520513286307224, 'y': 2.6462198450973906, 'yaw_deg': -60.362354588733645} free=39683 frontier=goal goal=[18.38, 2.79] brg=99.9 path=4.08 goals=1 fcells=1024 visited_m2=30.14 bl=0 age=0.4
+20:59:25 AEDT run 41s go=True ses=True v=0.114 w=-0.058 why=explore[map]: goal -24 deg 0.6 m, ahead 0.90 m, v 0.11, steer -0.06 front=1.167 left=nan right=0.491 batt=7.086899757385254 lidar=ok:0.375 cmd={'v': 0.11413592011627546, 'w': -0.05784894048421902} odom={'x': 17.921453973694653, 'y': 8.906939247319793, 'z': 0.0} pose={'x': 17.62490711019732, 'y': 2.6865129716173826, 'yaw_deg': 59.660050022922576} free=39683 frontier=goal goal=[18.38, 2.79] brg=0.3 path=4.03 goals=1 fcells=1021 visited_m2=30.36 bl=0 age=0.1
+20:59:36 AEDT run 51s go=True ses=True v=0.0 w=0.14 why=explore[map]: goal -22 deg 0.3 m, ahead 0.41 m, v 0.08, steer +0.01 | BOXED: pivot left front=1.111 left=nan right=0.562 batt=7.087245464324951 lidar=ok:0.157 cmd={'v': 0.0, 'w': 0.14} odom={'x': 17.96915631489747, 'y': 9.10972082030592, 'z': 0.0} pose={'x': 17.778815743155114, 'y': 2.883712893221956, 'yaw_deg': 60.34906475306613} free=39683 frontier=goal goal=[18.38, 2.79] brg=-39.6 path=3.59 goals=1 fcells=1020 visited_m2=30.45 bl=0 age=0.3
+20:59:44 AEDT saving snapshot house_t060s
+20:59:52 AEDT snapshot house_t060s ok=True
+map 498x327 cells  resolution=0.050 m
+size 24.90 x 16.35 m
+origin (-6.190, -3.033)
+cells occupied=6321 free=39701 unknown=116824
+base_link in map: x=17.591 y=2.431 yaw_deg=57.7
+occupied bbox cells x=0..497 y=1..305
+occupied bbox m: x=-6.19..18.66 y=-2.98..12.22
+wrote /maps/lidar/house_t060s.png
+20:59:52 AEDT run 68s go=True ses=True v=0.0 w=-0.14 why=explore[map]: goal -2 deg 0.6 m, ahead 1.14 m, v 0.14, steer -0.02 | BOXED: pivot right front=1.434 left=nan right=0.441 batt=7.083937644958496 lidar=ok:0.173 cmd={'v': 0.0, 'w': -0.14} odom={'x': 17.756622319459616, 'y': 8.668260497687005, 'z': 0.0} pose={'x': 17.570215987225186, 'y': 2.3951335770544895, 'yaw_deg': 62.6072463479442} free=39683 frontier=goal goal=[18.38, 2.79] brg=-4.9 path=4.52 goals=1 fcells=1022 visited_m2=30.53 bl=0 age=0.2
+21:00:02 AEDT run 78s go=True ses=True v=0.095 w=0.12 why=explore[map]: goal +105 deg, arcing to it (ahead 1.27 m) front=1.273 left=nan right=0.736 batt=7.086238384246826 lidar=ok:0.28 cmd={'v': 0.095, 'w': 0.12} odom={'x': 18.081292356267443, 'y': 9.231248628665796, 'z': 0.0} pose={'x': 17.709193375735417, 'y': 3.0476672506254125, 'yaw_deg': 96.60533199753085} free=39753 frontier=goal goal=[14.68, 0.79] brg=101.9 path=6.01 goals=2 fcells=1021 visited_m2=30.67 bl=1 age=0.1
+21:00:13 AEDT run 88s go=True ses=True v=0.0 w=0.14 why=explore[map]: goal -7 deg 0.3 m, ahead 0.76 m, v 0.14, steer -0.03 | BOXED: pivot left front=0.868 left=1.179 right=0.98 batt=7.0876970291137695 lidar=ok:0.079 cmd={'v': 0.0, 'w': 0.14} odom={'x': 18.05057475923697, 'y': 9.791545166531376, 'z': 0.0} pose={'x': 17.577943540596802, 'y': 3.547595575062891, 'yaw_deg': 81.36278460399083} free=39753 frontier=goal goal=[17.48, 5.04] brg=-9.4 path=2.9 goals=3 fcells=1023 visited_m2=30.74 bl=1 age=0.3
+21:00:23 AEDT run 99s go=True ses=True v=0.095 w=0.09 why=explore[map]: goal -65 deg 0.1 m, ahead 0.81 m, v 0.05, steer -0.10 front=0.861 left=nan right=0.975 batt=7.080777645111084 lidar=ok:0.318 cmd={'v': 0.095, 'w': 0.09007495318539441} odom={'x': 17.756728380385148, 'y': 10.099153080514549, 'z': 0.0} pose={'x': 17.426109670522948, 'y': 3.699127321917322, 'yaw_deg': 37.634167166756846} free=39753 frontier=goal goal=[17.48, 5.04] brg=-65.4 path=3.27 goals=3 fcells=1022 visited_m2=30.75 bl=1 age=0.0
+21:00:34 AEDT run 109s go=True ses=True v=0.095 w=0.12 why=explore[map]: goal +112 deg, arcing to it (ahead 0.60 m) front=0.716 left=1.066 right=nan batt=7.082719326019287 lidar=ok:0.29 cmd={'v': 0.095, 'w': 0.12} odom={'x': 17.774244488866263, 'y': 9.679045792144002, 'z': 0.0} pose={'x': 17.480248054754167, 'y': 3.1933396475028477, 'yaw_deg': -40.088974153992744} free=39753 frontier=goal goal=[17.48, 5.04] brg=110.9 path=3.62 goals=3 fcells=1022 visited_m2=30.75 bl=1 age=0.2
+21:00:44 AEDT run 119s go=True ses=True v=0.108 w=0.12 why=explore[map]: goal +36 deg 0.8 m, ahead 0.68 m, v 0.11, steer +0.12 front=0.824 left=nan right=nan batt=7.07737922668457 lidar=ok:0.341 cmd={'v': 0.10753639513061092, 'w': 0.12} odom={'x': 17.894409407408283, 'y': 10.17692389975081, 'z': 0.0} pose={'x': 17.46531510578507, 'y': 3.6442708109726762, 'yaw_deg': 173.12223639574108} free=39753 frontier=goal goal=[14.68, 0.79] brg=32.4 path=6.25 goals=4 fcells=1023 visited_m2=30.75 bl=2 age=0.1
+21:00:54 AEDT run 130s go=True ses=True v=0.16 w=0.014 why=explore[map]: goal +4 deg 0.8 m, ahead 2.00 m, v 0.16, steer +0.01 front=2.001 left=nan right=0.377 batt=7.090724468231201 lidar=ok:0.312 cmd={'v': 0.15965702496138331, 'w': 0.013941680886200727} odom={'x': 16.22075781892096, 'y': 9.904745165224815, 'z': 0.0} pose={'x': 16.029942795273154, 'y': 2.8459062035572114, 'yaw_deg': -148.69231187423972} free=39753 frontier=goal goal=[14.68, 0.79] brg=3.8 path=4.54 goals=4 fcells=1023 visited_m2=30.93 bl=2 age=0.1
+21:01:05 AEDT run 140s go=True ses=True v=0.138 w=0.12 why=explore[map]: goal +30 deg 0.8 m, ahead 1.84 m, v 0.14, steer +0.12 front=1.93 left=0.832 right=0.295 batt=7.089511871337891 lidar=ok:0.062 cmd={'v': 0.13839899378487364, 'w': 0.12} odom={'x': 14.528523517365642, 'y': 9.65843345457264, 'z': 0.0} pose={'x': 14.517219691269439, 'y': 2.2337053615801477, 'yaw_deg': -175.79104695536117} free=39753 frontier=goal goal=[14.68, 0.79] brg=31.8 path=2.5 goals=4 fcells=1004 visited_m2=31.18 bl=2 age=0.0
+21:01:13 AEDT saving snapshot house_t149s
+21:01:17 AEDT snapshot house_t149s ok=True
+map 540x327 cells  resolution=0.050 m
+size 27.00 x 16.35 m
+origin (-6.190, -3.033)
+cells occupied=6730 free=42947 unknown=126903
+base_link in map: x=14.842 y=0.902 yaw_deg=-27.2
+occupied bbox cells x=0..539 y=1..305
+occupied bbox m: x=-6.19..20.76 y=-2.98..12.22
+wrote /maps/lidar/house_t149s.png
+21:01:17 AEDT run 153s go=True ses=True v=0.095 w=-0.12 why=explore[map]: goal -100 deg, arcing to it (ahead 0.73 m) front=0.856 left=0.452 right=nan batt=7.098432540893555 lidar=ok:0.325 cmd={'v': 0.095, 'w': -0.12} odom={'x': 14.2357247407247, 'y': 8.265472840918546, 'z': 0.0} pose={'x': 14.870145750791808, 'y': 0.8807133693209206, 'yaw_deg': -46.19965322543446} free=41600 frontier=goal goal=[15.28, -1.31] brg=-97.2 path=3.04 goals=6 fcells=1381 visited_m2=32.5 bl=2 age=0.2
+21:01:27 AEDT run 163s go=True ses=True v=0.095 w=0.12 why=explore[map]: goal +76 deg, arcing to it (ahead 2.65 m) front=2.645 left=0.617 right=nan batt=7.09181022644043 lidar=ok:0.22 cmd={'v': 0.095, 'w': 0.12} odom={'x': 13.395866721468215, 'y': 7.000990598427527, 'z': 0.0} pose={'x': 14.292782206357149, 'y': -0.5499271552637595, 'yaw_deg': -50.15290657946348} free=41600 frontier=goal goal=[15.03, -0.01] brg=75.7 path=1.48 goals=7 fcells=1279 visited_m2=33.76 bl=2 age=0.1
+21:01:38 AEDT run 173s go=True ses=True v=0.095 w=-0.12 why=explore[map]: goal -118 deg, arcing to it (ahead 0.84 m) front=0.979 left=nan right=0.783 batt=7.079575061798096 lidar=ok:0.378 cmd={'v': 0.095, 'w': -0.12} odom={'x': 14.353266179177531, 'y': 6.283935832881955, 'z': 0.0} pose={'x': 15.374602144638477, 'y': -0.8804190267092427, 'yaw_deg': 75.33431593749448} free=41600 frontier=goal goal=[16.08, -1.06] brg=-115.9 path=1.24 goals=8 fcells=1238 visited_m2=34.76 bl=2 age=0.1
+21:01:48 AEDT run 184s go=True ses=True v=0.095 w=0.09 why=explore[map]: goal -163 deg, arcing to it (ahead 0.61 m) front=0.563 left=0.897 right=0.768 batt=7.076354503631592 lidar=ok:0.025 cmd={'v': 0.095, 'w': 0.08979312007315457} odom={'x': 14.128378822796297, 'y': 5.727506899026403, 'z': 0.0} pose={'x': 15.373789382352115, 'y': -1.5487457752964637, 'yaw_deg': -33.29244333623366} free=41600 frontier=goal goal=[12.13, -1.11] brg=-173.5 path=5.18 goals=9 fcells=1222 visited_m2=35.22 bl=2 age=0.0
+21:01:59 AEDT run 194s go=True ses=True v=0.095 w=0.12 why=explore[map]: goal +102 deg, arcing to it (ahead 0.35 m) front=0.313 left=nan right=0.511 batt=7.080562114715576 lidar=ok:0.226 cmd={'v': 0.095, 'w': 0.12} odom={'x': 14.49422218276023, 'y': 5.453281323779678, 'z': 0.0} pose={'x': 15.704108056516993, 'y': -1.7609725440860302, 'yaw_deg': 43.447969268413274} free=41600 frontier=goal goal=[12.13, -1.11] brg=99.4 path=5.6 goals=9 fcells=1217 visited_m2=35.75 bl=2 age=0.0
+21:02:09 AEDT run 204s go=True ses=True v=0.16 w=0.01 why=explore[map]: goal +3 deg 0.8 m, ahead 1.81 m, v 0.16, steer +0.01 front=1.955 left=nan right=1.213 batt=7.073292255401611 lidar=ok:0.115 cmd={'v': 0.15979496375964683, 'w': 0.009541295550879722} odom={'x': 13.588000940315327, 'y': 6.548115436893921, 'z': 0.0} pose={'x': 14.489923921420342, 'y': -0.8602839054624081, 'yaw_deg': 135.3816440176831} free=41600 frontier=goal goal=[12.13, -1.11] brg=2.9 path=4.15 goals=9 fcells=1217 visited_m2=36.0 bl=2 age=0.1
+21:02:19 AEDT run 215s go=True ses=True v=-0.12 w=0.0 why=explore: blocked 0.14 m, pivot left | BOXED: backing up (rear 2.36 m) front=0.298 left=nan right=nan batt=7.098058223724365 lidar=ok:0.28 cmd={'v': -0.12, 'w': 0.0} odom={'x': 12.480322067098369, 'y': 7.578475453516322, 'z': 0.0} pose={'x': 13.148463079597981, 'y': 0.025845427183069702, 'yaw_deg': 144.62664365868682} free=41600 frontier=goal goal=[12.13, -1.11] brg=36.3 path=2.26 goals=9 fcells=1197 visited_m2=36.89 bl=2 age=0.2
+21:02:30 AEDT run 225s go=True ses=True v=0.144 w=0.098 why=explore[map]: goal +26 deg 0.8 m, ahead 1.52 m, v 0.14, steer +0.10 front=1.519 left=0.557 right=nan batt=7.09002161026001 lidar=ok:0.211 cmd={'v': 0.14406121916297743, 'w': 0.09821351400683352} odom={'x': 12.382861803181067, 'y': 7.404539803245109, 'z': 0.0} pose={'x': 13.007967804253003, 'y': -0.07371597994706569, 'yaw_deg': 176.17419397882765} free=41600 frontier=goal goal=[12.08, -1.16] brg=25.8 path=2.62 goals=9 fcells=1075 visited_m2=37.01 bl=2 age=0.7
+21:02:39 AEDT saving snapshot house_t235s
+21:02:41 AEDT snapshot house_t235s ok=True
+map 540x353 cells  resolution=0.050 m
+size 27.00 x 17.65 m
+origin (-6.190, -4.370)
+cells occupied=7798 free=48180 unknown=134642
+base_link in map: x=12.142 y=0.044 yaw_deg=-120.2
+occupied bbox cells x=0..539 y=10..331
+occupied bbox m: x=-6.19..20.76 y=-3.87..12.18
+wrote /maps/lidar/house_t235s.png
+21:02:42 AEDT run 237s go=True ses=True v=-0.12 w=0.0 why=explore: blocked 0.23 m, pivot left | BOXED: backing up (rear 0.57 m) front=0.317 left=nan right=0.782 batt=7.078938007354736 lidar=ok:0.089 cmd={'v': -0.12, 'w': 0.0} odom={'x': 11.908061272983444, 'y': 7.670621487044652, 'z': 0.0} pose={'x': 12.17558237760744, 'y': 0.1196721065255204, 'yaw_deg': -110.42861167587122} free=47561 frontier=goal goal=[12.43, -1.45] brg=16.6 path=1.65 goals=9 fcells=1176 visited_m2=37.74 bl=2 age=0.2
+21:02:52 AEDT run 248s go=True ses=True v=0.148 w=0.088 why=explore[map]: goal +22 deg 0.7 m, ahead 1.38 m, v 0.15, steer +0.09 front=1.48 left=0.496 right=nan batt=7.08492374420166 lidar=ok:0.28 cmd={'v': 0.14785984854352952, 'w': 0.08792318778466338} odom={'x': 11.635216016297438, 'y': 7.036162065648091, 'z': 0.0} pose={'x': 12.243043202991464, 'y': -0.8433913261586445, 'yaw_deg': -114.28466817517} free=50091 frontier=goal goal=[11.33, -2.47] brg=-56.3 path=3.18 goals=11 fcells=1347 visited_m2=38.41 bl=2 age=0.1
+21:03:03 AEDT run 258s go=True ses=True v=0.095 w=-0.12 why=explore[map]: goal -169 deg, arcing to it (ahead 0.65 m) front=0.759 left=0.369 right=nan batt=7.0765604972839355 lidar=ok:0.103 cmd={'v': 0.095, 'w': -0.12} odom={'x': 10.525904621189643, 'y': 5.5155562328103755, 'z': 0.0} pose={'x': 11.268295881383388, 'y': -2.388055883752549, 'yaw_deg': -125.54490568850376} free=50091 frontier=goal goal=[11.73, -3.78] brg=-163.2 path=4.12 goals=12 fcells=1451 visited_m2=39.78 bl=2 age=0.0
+21:03:13 AEDT run 268s go=True ses=True v=0.0 w=0.0 why=explore: no trusted forward coverage front=nan left=nan right=0.427 batt=7.093937873840332 lidar=ok:0.256 cmd={'v': 0.0, 'w': 0.0} odom={'x': 11.173724042758206, 'y': 6.0723646131267595, 'z': 0.0} pose={'x': 12.047013363749926, 'y': -1.8759629541783367, 'yaw_deg': -8.604494859287541} free=50091 frontier=goal goal=[11.73, -3.78] brg=-61.3 path=2.89 goals=12 fcells=1517 visited_m2=40.6 bl=2 age=0.0
+21:03:23 AEDT run 279s go=True ses=True v=0.095 w=-0.12 why=explore[map]: goal -64 deg 0.8 m, ahead 0.77 m, v 0.06, steer -0.12 front=0.837 left=1.095 right=1.089 batt=7.119685649871826 lidar=ok:0.306 cmd={'v': 0.095, 'w': -0.12} odom={'x': 11.856117832736087, 'y': 6.52225560381736, 'z': 0.0} pose={'x': 12.765922443056184, 'y': -1.7243361237228516, 'yaw_deg': -55.59926522089459} free=53519 frontier=goal goal=[10.93, -4.78] brg=-57.7 path=4.55 goals=14 fcells=1468 visited_m2=41.32 bl=2 age=0.1
+21:03:34 AEDT run 289s go=True ses=True v=0.154 w=0.058 why=explore[map]: goal +15 deg 0.7 m, ahead 2.49 m, v 0.15, steer +0.06 front=2.598 left=0.698 right=nan batt=7.080410003662109 lidar=ok:0.282 cmd={'v': 0.1544530866980412, 'w': 0.05766225996215336} odom={'x': 10.591440938394626, 'y': 6.013778049209345, 'z': 0.0} pose={'x': 11.357775331514947, 'y': -1.683403963975426, 'yaw_deg': -151.38519653322928} free=54616 frontier=goal goal=[10.08, -2.97] brg=-0.5 path=2.56 goals=16 fcells=1287 visited_m2=41.55 bl=2 age=0.0
+21:03:39 AEDT saving snapshot house_t295s
+21:03:43 AEDT snapshot house_t295s ok=True
+map 540x432 cells  resolution=0.050 m
+size 27.00 x 21.60 m
+origin (-6.190, -8.296)
+cells occupied=8688 free=55058 unknown=169534
+base_link in map: x=10.339 y=-2.411 yaw_deg=-106.0
+occupied bbox cells x=0..539 y=1..410
+occupied bbox m: x=-6.19..20.76 y=-8.25..12.20
+wrote /maps/lidar/house_t295s.png
+21:03:44 AEDT run 300s go=True ses=True v=0.159 w=0.015 why=explore[map]: goal -6 deg 0.8 m, ahead 1.46 m, v 0.16, steer +0.02 front=1.635 left=0.974 right=0.242 batt=7.076968193054199 lidar=ok:0.158 cmd={'v': 0.15916706954496573, 'w': 0.015491844432315674} odom={'x': 9.764619011404688, 'y': 4.920068720006643, 'z': 0.0} pose={'x': 10.24490808435811, 'y': -2.3889363109052453, 'yaw_deg': 153.49270795617554} free=54616 frontier=goal goal=[9.23, -0.97] brg=3.2 path=4.16 goals=17 fcells=1275 visited_m2=42.28 bl=2 age=0.1
+21:03:54 AEDT run 310s go=True ses=True v=0.0 w=-0.14 why=explore[map]: goal -112 deg, turning to it | BOXED: pivot right front=0.439 left=0.565 right=nan batt=7.077886581420898 lidar=ok:0.426 cmd={'v': 0.0, 'w': -0.14} odom={'x': 8.713885185199238, 'y': 4.982781219088288, 'z': 0.0} pose={'x': 9.33209187403327, 'y': -1.7495391289606776, 'yaw_deg': 56.041266462306005} free=54616 frontier=goal goal=[10.68, 0.93] brg=-111.7 path=8.28 goals=18 fcells=1269 visited_m2=43.11 bl=2 age=0.6
+21:04:05 AEDT run 320s go=True ses=True v=0.156 w=0.046 why=explore[map]: goal +12 deg 0.8 m, ahead 1.87 m, v 0.16, steer +0.05 front=2.016 left=nan right=1.101 batt=7.082372665405273 lidar=ok:0.204 cmd={'v': 0.15647615455586666, 'w': 0.04564629737493702} odom={'x': 10.180335017450828, 'y': 5.646179649058647, 'z': 0.0} pose={'x': 10.947093596809202, 'y': -1.750038305020548, 'yaw_deg': 26.103386477156956} free=54616 frontier=goal goal=[10.68, 0.93] brg=13.2 path=6.59 goals=18 fcells=1270 visited_m2=43.23 bl=2 age=0.1
+21:04:15 AEDT run 331s go=True ses=True v=0.141 w=0.009 why=explore[map]: goal +3 deg 0.7 m, ahead 1.12 m, v 0.14, steer +0.01 front=1.246 left=nan right=0.586 batt=7.099395275115967 lidar=ok:0.424 cmd={'v': 0.14139038159924786, 'w': 0.009034843592191937} odom={'x': 10.95015592887449, 'y': 7.205026856061082, 'z': 0.0} pose={'x': 12.21542457784219, 'y': -0.5898904705385757, 'yaw_deg': 102.19173872339326} free=54616 frontier=goal goal=[10.68, 0.93] brg=3.0 path=4.58 goals=18 fcells=1268 visited_m2=43.51 bl=2 age=0.5
+21:04:25 AEDT run 341s go=True ses=True v=-0.12 w=0.0 why=explore: blocked 0.09 m, pivot right | BOXED: backing up (rear 0.64 m) front=0.366 left=nan right=1.227 batt=7.082123279571533 lidar=ok:0.179 cmd={'v': -0.12, 'w': 0.0} odom={'x': 10.254854697835027, 'y': 8.168848480453374, 'z': 0.0} pose={'x': 11.986608549338394, 'y': 0.743945783229031, 'yaw_deg': 56.08949888376377} free=54616 frontier=goal goal=[9.38, 0.93] brg=-178.9 path=10.02 goals=20 fcells=1228 visited_m2=44.12 bl=2 age=0.1
+21:04:36 AEDT run 351s go=True ses=True v=0.137 w=0.008 why=explore[map]: goal +0 deg 0.8 m, ahead 0.80 m, v 0.14, steer +0.01 front=2.561 left=nan right=0.308 batt=7.0909929275512695 lidar=ok:0.486 cmd={'v': 0.13656484344318387, 'w': 0.00776369562552688} odom={'x': 10.755839205125579, 'y': 7.53776601869104, 'z': 0.0} pose={'x': 12.21160605560299, 'y': 0.005280443334427343, 'yaw_deg': -61.690620702508824} free=54616 frontier=goal goal=[13.58, -3.17] brg=0.2 path=8.44 goals=21 fcells=1224 visited_m2=44.18 bl=2 age=0.4
+21:04:46 AEDT run 362s go=True ses=True v=0.095 w=-0.116 why=explore[map]: goal -109 deg, arcing to it (ahead 0.60 m) front=0.603 left=nan right=0.619 batt=7.091989040374756 lidar=ok:0.288 cmd={'v': 0.095, 'w': -0.11639374065212905} odom={'x': 11.125811409044498, 'y': 7.518270764004815, 'z': 0.0} pose={'x': 12.534810397985485, 'y': -0.06828087050680076, 'yaw_deg': 50.86179064013906} free=54616 frontier=goal goal=[13.63, -3.27] brg=-154.8 path=8.2 goals=21 fcells=1225 visited_m2=44.18 bl=2 age=0.2
+21:04:56 AEDT run 372s go=True ses=True v=0.154 w=0.06 why=explore[map]: goal +16 deg 0.8 m, ahead 2.01 m, v 0.15, steer +0.06 front=2.117 left=0.606 right=0.569 batt=7.084883213043213 lidar=ok:0.312 cmd={'v': 0.15372476463934756, 'w': 0.06001984163642068} odom={'x': 11.029055802237465, 'y': 7.248979311442436, 'z': 0.0} pose={'x': 12.307072266914176, 'y': -0.19321904670380885, 'yaw_deg': -106.49456724749787} free=54616 frontier=goal goal=[13.63, -3.27] brg=16.1 path=8.3 goals=21 fcells=1227 visited_m2=44.19 bl=2 age=0.2
+21:05:06 AEDT run 382s go=True ses=True v=0.095 w=-0.022 why=explore[map]: goal +18 deg 0.4 m, ahead 0.40 m, v 0.09, steer -0.02 front=0.571 left=nan right=0.737 batt=7.08827018737793 lidar=ok:0.158 cmd={'v': 0.095, 'w': -0.02229801880365853} odom={'x': 12.329287600027806, 'y': 5.801487814456413, 'z': 0.0} pose={'x': 12.578734618899743, 'y': -2.089907510243529, 'yaw_deg': -57.8320322841312} free=54616 frontier=goal goal=[13.58, -3.17] brg=14.0 path=5.42 goals=21 fcells=1228 visited_m2=44.22 bl=1 age=0.1
+21:05:15 AEDT saving snapshot house_t391s
+21:05:22 AEDT snapshot house_t391s ok=True
+map 540x435 cells  resolution=0.050 m
+size 27.00 x 21.75 m
+origin (-6.190, -8.430)
+cells occupied=8958 free=57970 unknown=167972
+base_link in map: x=13.525 y=-2.374 yaw_deg=-13.9
+occupied bbox cells x=0..539 y=3..413
+occupied bbox m: x=-6.19..20.76 y=-8.28..12.22
+wrote /maps/lidar/house_t391s.png
+21:05:22 AEDT run 398s go=True ses=True v=0.095 w=-0.042 why=explore[map]: goal -126 deg, arcing to it (ahead 0.85 m) front=1.308 left=nan right=0.875 batt=7.111892223358154 lidar=ok:0.065 cmd={'v': 0.095, 'w': -0.04237941359169781} odom={'x': 13.214717788667176, 'y': 6.468016269805438, 'z': 0.0} pose={'x': 13.561794515149561, 'y': -2.3389946922828435, 'yaw_deg': 68.99656911628226} free=55599 frontier=goal goal=[14.23, -3.95] brg=-125.9 path=2.8 goals=23 fcells=1552 visited_m2=45.1 bl=1 age=0.6
+21:05:33 AEDT run 408s go=True ses=True v=0.095 w=-0.12 why=explore[map]: goal -161 deg, arcing to it (ahead 1.04 m) front=1.357 left=1.206 right=0.561 batt=7.098283767700195 lidar=ok:0.313 cmd={'v': 0.095, 'w': -0.12} odom={'x': 13.728078390275916, 'y': 7.177876415628961, 'z': 0.0} pose={'x': 14.366216348709278, 'y': -2.45463461699657, 'yaw_deg': -2.836773663338691} free=55599 frontier=goal goal=[14.23, -4.0] brg=173.9 path=3.55 goals=23 fcells=1354 visited_m2=45.85 bl=1 age=0.2
+21:05:43 AEDT run 419s go=True ses=True v=0.133 w=0.12 why=explore[map]: goal +34 deg 0.6 m, ahead 1.39 m, v 0.13, steer +0.12 front=1.521 left=nan right=0.863 batt=7.080295562744141 lidar=ok:0.11 cmd={'v': 0.13284484658418277, 'w': 0.12} odom={'x': 13.37667439624696, 'y': 7.082893256356129, 'z': 0.0} pose={'x': 14.17067593756821, 'y': -1.93118955169947, 'yaw_deg': 151.28756204477187} free=55599 frontier=goal goal=[14.23, -4.0] brg=33.9 path=4.83 goals=23 fcells=1340 visited_m2=46.38 bl=0 age=0.5
+21:05:53 AEDT run 429s go=True ses=True v=0.095 w=-0.12 why=explore[map]: goal -154 deg, arcing to it (ahead 0.63 m) front=0.76 left=nan right=nan batt=7.081374168395996 lidar=ok:0.459 cmd={'v': 0.095, 'w': -0.12} odom={'x': 13.088929323015417, 'y': 6.451589817196958, 'z': 0.0} pose={'x': 13.423919526366456, 'y': -2.006544822263182, 'yaw_deg': 93.1050143949632} free=55599 frontier=goal goal=[12.98, -4.3] brg=-178.1 path=3.73 goals=24 fcells=1311 visited_m2=46.58 bl=1 age=0.1
+21:06:04 AEDT run 439s go=True ses=True v=0.095 w=-0.12 why=explore[map]: goal -40 deg 0.8 m, ahead 0.47 m, v 0.08, steer -0.12 front=0.57 left=nan right=nan batt=7.0891242027282715 lidar=ok:0.48 cmd={'v': 0.095, 'w': -0.12} odom={'x': 13.919468573551088, 'y': 6.969814219231537, 'z': 0.0} pose={'x': 13.907958893266603, 'y': -2.278557138298561, 'yaw_deg': -119.65306918524419} free=58672 frontier=goal goal=[12.98, -4.27] brg=57.2 path=3.26 goals=24 fcells=1308 visited_m2=46.81 bl=1 age=0.1
+21:06:13 AEDT STOP requested: stop.flag
+21:06:16 AEDT estop pub rc=0 published estop subs=1 need=1
+
+21:06:16 AEDT stop confirm ok=True go=False session=False v=0.0
+21:06:16 AEDT saving snapshot house_final
+21:06:19 AEDT snapshot house_final ok=True
+TF lookup failed: Could not find a connection between 'map' and 'base_link' because they are not part of the same tree.Tf has two or more unconnected trees.
+map 540x438 cells  resolution=0.050 m
+size 27.00 x 21.90 m
+origin (-6.190, -8.592)
+cells occupied=9428 free=59448 unknown=167644
+occupied bbox cells x=0..539 y=6..416
+occupied bbox m: x=-6.19..20.76 y=-8.29..12.21
+wrote /maps/lidar/house_final.png
+21:06:19 AEDT supervisor exit
+Traceback (most recent call last):
+  File "/maps/lidar/house_status_node.py", line 228, in <module>
+    main()
+  File "/maps/lidar/house_status_node.py", line 220, in main
+    rclpy.spin(node)
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/__init__.py", line 247, in spin
+    executor.spin_once()
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 926, in spin_once
+    self._spin_once_impl(timeout_sec)
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 907, in _spin_once_impl
+    handler, entity, node = self.wait_for_ready_callbacks(
+                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 877, in wait_for_ready_callbacks
+    return next(self._cb_iter)
+           ^^^^^^^^^^^^^^^^^^^
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 785, in _wait_for_ready_callbacks
+    raise ExternalShutdownException()
+rclpy.executors.ExternalShutdownException

@@ -1,0 +1,7 @@
+image: house_live_20261207n_auto0850.pgm
+mode: trinary
+resolution: 0.050
+origin: [-6.651, -15.593, 0]
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.196

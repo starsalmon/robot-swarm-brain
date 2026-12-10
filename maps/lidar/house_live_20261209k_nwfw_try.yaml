@@ -1,0 +1,10 @@
+free_thresh: 0.196
+image: house_live_20261209k_nwfw_try.pgm
+mode: trinary
+negate: 0
+occupied_thresh: 0.65
+origin:
+- -6.618
+- -15.467
+- 0
+resolution: 0.05

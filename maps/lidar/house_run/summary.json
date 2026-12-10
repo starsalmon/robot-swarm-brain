@@ -1,0 +1,303 @@
+{
+  "stop_reason": "stop.flag",
+  "started": true,
+  "t_go": "2026-11-14T20:58:44.424140+11:00",
+  "stopped": true,
+  "motion_seen": true,
+  "duration_s_planned": 1200,
+  "snapshots": [
+    {
+      "name": "house_before",
+      "t": "2026-11-14T20:58:40.216438+11:00",
+      "map_saver": "from 'map' topic to '/maps/lidar/house_before' file\n[WARN] [1794650317.992392770] [map_saver]: Free threshold unspecified. Setting it to default value: 0.250000\n[WARN] [1794650317.992397974] [map_saver]: Occupied threshold unspecified. Setting it to default value: 0.650000\n[WARN] [1794650318.186359765] [map_io]: Image format unspecified. Setting it to: pgm\n[INFO] [1794650318.186401814] [map_io]: Received a 498 X 327 map @ 0.05 m/pix\n[INFO] [1794650318.304167884] [map_io]: Writing map occupancy data to /maps/lidar/house_before.pgm\n[INFO] [1794650318.305562310] [map_io]: Writing map metadata to /maps/lidar/house_before.yaml\n[INFO] [1794650318.305684823] [map_io]: Map saved\n[INFO] [1794650318.305692752] [map_saver]: Map saved successfully\n[INFO] [1794650318.308021095] [map_saver]: Destroying\n",
+      "render": "map 498x327 cells  resolution=0.050 m\nsize 24.90 x 16.35 m\norigin (-6.190, -3.033)\ncells occupied=6221 free=39683 unknown=116942\nbase_link in map: x=18.323 y=3.901 yaw_deg=-4.6\noccupied bbox cells x=0..497 y=1..305\noccupied bbox m: x=-6.19..18.66 y=-2.98..12.22\nwrote /maps/lidar/house_before.png\n",
+      "ok": true,
+      "frontier_png": "/data/swarm/robot-swarm-brain/maps/lidar/house_before_frontier.png"
+    },
+    {
+      "name": "house_t060s",
+      "t": "2026-11-14T20:59:52.129701+11:00",
+      "map_saver": "ap from 'map' topic to '/maps/lidar/house_t060s' file\n[WARN] [1794650385.225227315] [map_saver]: Free threshold unspecified. Setting it to default value: 0.250000\n[WARN] [1794650385.225232826] [map_saver]: Occupied threshold unspecified. Setting it to default value: 0.650000\n[WARN] [1794650388.426467449] [map_io]: Image format unspecified. Setting it to: pgm\n[INFO] [1794650388.426513746] [map_io]: Received a 498 X 327 map @ 0.05 m/pix\n[INFO] [1794650388.557943962] [map_io]: Writing map occupancy data to /maps/lidar/house_t060s.pgm\n[INFO] [1794650388.559056538] [map_io]: Writing map metadata to /maps/lidar/house_t060s.yaml\n[INFO] [1794650388.559128453] [map_io]: Map saved\n[INFO] [1794650388.559152643] [map_saver]: Map saved successfully\n[INFO] [1794650388.562464260] [map_saver]: Destroying\n",
+      "render": "map 498x327 cells  resolution=0.050 m\nsize 24.90 x 16.35 m\norigin (-6.190, -3.033)\ncells occupied=6321 free=39701 unknown=116824\nbase_link in map: x=17.591 y=2.431 yaw_deg=57.7\noccupied bbox cells x=0..497 y=1..305\noccupied bbox m: x=-6.19..18.66 y=-2.98..12.22\nwrote /maps/lidar/house_t060s.png\n",
+      "ok": true,
+      "frontier_png": "/data/swarm/robot-swarm-brain/maps/lidar/house_t060s_frontier.png"
+    },
+    {
+      "name": "house_t149s",
+      "t": "2026-11-14T21:01:17.217038+11:00",
+      "map_saver": "ap from 'map' topic to '/maps/lidar/house_t149s' file\n[WARN] [1794650474.292625875] [map_saver]: Free threshold unspecified. Setting it to default value: 0.250000\n[WARN] [1794650474.292647077] [map_saver]: Occupied threshold unspecified. Setting it to default value: 0.650000\n[WARN] [1794650475.472508147] [map_io]: Image format unspecified. Setting it to: pgm\n[INFO] [1794650475.472618547] [map_io]: Received a 540 X 327 map @ 0.05 m/pix\n[INFO] [1794650475.613767861] [map_io]: Writing map occupancy data to /maps/lidar/house_t149s.pgm\n[INFO] [1794650475.615104222] [map_io]: Writing map metadata to /maps/lidar/house_t149s.yaml\n[INFO] [1794650475.615416789] [map_io]: Map saved\n[INFO] [1794650475.615601560] [map_saver]: Map saved successfully\n[INFO] [1794650475.619946116] [map_saver]: Destroying\n",
+      "render": "map 540x327 cells  resolution=0.050 m\nsize 27.00 x 16.35 m\norigin (-6.190, -3.033)\ncells occupied=6730 free=42947 unknown=126903\nbase_link in map: x=14.842 y=0.902 yaw_deg=-27.2\noccupied bbox cells x=0..539 y=1..305\noccupied bbox m: x=-6.19..20.76 y=-2.98..12.22\nwrote /maps/lidar/house_t149s.png\n",
+      "ok": true,
+      "frontier_png": "/data/swarm/robot-swarm-brain/maps/lidar/house_t149s_frontier.png"
+    },
+    {
+      "name": "house_t235s",
+      "t": "2026-11-14T21:02:41.925882+11:00",
+      "map_saver": "ap from 'map' topic to '/maps/lidar/house_t235s' file\n[WARN] [1794650560.068126806] [map_saver]: Free threshold unspecified. Setting it to default value: 0.250000\n[WARN] [1794650560.068136025] [map_saver]: Occupied threshold unspecified. Setting it to default value: 0.650000\n[WARN] [1794650560.268074414] [map_io]: Image format unspecified. Setting it to: pgm\n[INFO] [1794650560.268129446] [map_io]: Received a 540 X 353 map @ 0.05 m/pix\n[INFO] [1794650560.416109503] [map_io]: Writing map occupancy data to /maps/lidar/house_t235s.pgm\n[INFO] [1794650560.417272214] [map_io]: Writing map metadata to /maps/lidar/house_t235s.yaml\n[INFO] [1794650560.417383770] [map_io]: Map saved\n[INFO] [1794650560.417403388] [map_saver]: Map saved successfully\n[INFO] [1794650560.422180303] [map_saver]: Destroying\n",
+      "render": "map 540x353 cells  resolution=0.050 m\nsize 27.00 x 17.65 m\norigin (-6.190, -4.370)\ncells occupied=7798 free=48180 unknown=134642\nbase_link in map: x=12.142 y=0.044 yaw_deg=-120.2\noccupied bbox cells x=0..539 y=10..331\noccupied bbox m: x=-6.19..20.76 y=-3.87..12.18\nwrote /maps/lidar/house_t235s.png\n",
+      "ok": true,
+      "frontier_png": "/data/swarm/robot-swarm-brain/maps/lidar/house_t235s_frontier.png"
+    },
+    {
+      "name": "house_t295s",
+      "t": "2026-11-14T21:03:43.168622+11:00",
+      "map_saver": "ap from 'map' topic to '/maps/lidar/house_t295s' file\n[WARN] [1794650620.318162195] [map_saver]: Free threshold unspecified. Setting it to default value: 0.250000\n[WARN] [1794650620.318170139] [map_saver]: Occupied threshold unspecified. Setting it to default value: 0.650000\n[WARN] [1794650620.517602932] [map_io]: Image format unspecified. Setting it to: pgm\n[INFO] [1794650620.517795308] [map_io]: Received a 540 X 432 map @ 0.05 m/pix\n[INFO] [1794650620.662894565] [map_io]: Writing map occupancy data to /maps/lidar/house_t295s.pgm\n[INFO] [1794650620.664272433] [map_io]: Writing map metadata to /maps/lidar/house_t295s.yaml\n[INFO] [1794650620.664355131] [map_io]: Map saved\n[INFO] [1794650620.664365780] [map_saver]: Map saved successfully\n[INFO] [1794650620.668345337] [map_saver]: Destroying\n",
+      "render": "map 540x432 cells  resolution=0.050 m\nsize 27.00 x 21.60 m\norigin (-6.190, -8.296)\ncells occupied=8688 free=55058 unknown=169534\nbase_link in map: x=10.339 y=-2.411 yaw_deg=-106.0\noccupied bbox cells x=0..539 y=1..410\noccupied bbox m: x=-6.19..20.76 y=-8.25..12.20\nwrote /maps/lidar/house_t295s.png\n",
+      "ok": true,
+      "frontier_png": "/data/swarm/robot-swarm-brain/maps/lidar/house_t295s_frontier.png"
+    },
+    {
+      "name": "house_t391s",
+      "t": "2026-11-14T21:05:22.386085+11:00",
+      "map_saver": "ap from 'map' topic to '/maps/lidar/house_t391s' file\n[WARN] [1794650716.076161244] [map_saver]: Free threshold unspecified. Setting it to default value: 0.250000\n[WARN] [1794650716.076170746] [map_saver]: Occupied threshold unspecified. Setting it to default value: 0.650000\n[WARN] [1794650718.526827073] [map_io]: Image format unspecified. Setting it to: pgm\n[INFO] [1794650718.526881246] [map_io]: Received a 540 X 435 map @ 0.05 m/pix\n[INFO] [1794650718.685236745] [map_io]: Writing map occupancy data to /maps/lidar/house_t391s.pgm\n[INFO] [1794650718.686545991] [map_io]: Writing map metadata to /maps/lidar/house_t391s.yaml\n[INFO] [1794650718.686674499] [map_io]: Map saved\n[INFO] [1794650718.686683352] [map_saver]: Map saved successfully\n[INFO] [1794650718.691473200] [map_saver]: Destroying\n",
+      "render": "map 540x435 cells  resolution=0.050 m\nsize 27.00 x 21.75 m\norigin (-6.190, -8.430)\ncells occupied=8958 free=57970 unknown=167972\nbase_link in map: x=13.525 y=-2.374 yaw_deg=-13.9\noccupied bbox cells x=0..539 y=3..413\noccupied bbox m: x=-6.19..20.76 y=-8.28..12.22\nwrote /maps/lidar/house_t391s.png\n",
+      "ok": true,
+      "frontier_png": "/data/swarm/robot-swarm-brain/maps/lidar/house_t391s_frontier.png"
+    },
+    {
+      "name": "house_final",
+      "t": "2026-11-14T21:06:19.499587+11:00",
+      "map_saver": "ap from 'map' topic to '/maps/lidar/house_final' file\n[WARN] [1794650777.418699647] [map_saver]: Free threshold unspecified. Setting it to default value: 0.250000\n[WARN] [1794650777.418709490] [map_saver]: Occupied threshold unspecified. Setting it to default value: 0.650000\n[WARN] [1794650777.711403568] [map_io]: Image format unspecified. Setting it to: pgm\n[INFO] [1794650777.711455161] [map_io]: Received a 540 X 438 map @ 0.05 m/pix\n[INFO] [1794650777.841367635] [map_io]: Writing map occupancy data to /maps/lidar/house_final.pgm\n[INFO] [1794650777.842724315] [map_io]: Writing map metadata to /maps/lidar/house_final.yaml\n[INFO] [1794650777.842789116] [map_io]: Map saved\n[INFO] [1794650777.842803505] [map_saver]: Map saved successfully\n[INFO] [1794650777.844385208] [map_saver]: Destroying\n",
+      "render": "TF lookup failed: Could not find a connection between 'map' and 'base_link' because they are not part of the same tree.Tf has two or more unconnected trees.\nmap 540x438 cells  resolution=0.050 m\nsize 27.00 x 21.90 m\norigin (-6.190, -8.592)\ncells occupied=9428 free=59448 unknown=167644\noccupied bbox cells x=0..539 y=6..416\noccupied bbox m: x=-6.19..20.76 y=-8.29..12.21\nwrote /maps/lidar/house_final.png\n",
+      "ok": true,
+      "frontier_png": "/data/swarm/robot-swarm-brain/maps/lidar/house_final_frontier.png"
+    }
+  ],
+  "peak_free": 58672,
+  "peak_size_m": [
+    27.000000402331352,
+    21.90000032633543
+  ],
+  "events": [
+    {
+      "t": "2026-11-14T20:58:30.409796+11:00",
+      "msg": "status node docker exec pid=1069289"
+    },
+    {
+      "t": "2026-11-14T20:58:33.414555+11:00",
+      "msg": "preflight allow=True (untouched) session=False go=False state=EXPLORE why=stopped \u2014 press Go batt=7.217239856719971 tof={'front': 0.344, 'fl': 0.334, 'fr': 0.33, 'left': nan, 'right': 0.14, 'l8_min': 0.33, 'l8': [0.334, 0.348, 0.361, 0.357, 0.35, 0.344, 0.336, 0.33]} scan={'n': 500, 'valid': 495, 'min': 0.117, 'max': 5.804} scan_age=0.08808350563049316 pose=None map={'w': 498, 'h': 327, 'res': 0.05000000074505806, 'origin': [-6.190225411770168, -3.0331206262402177], 'occ': 6221, 'free': 39683, 'unk': 116942, 'size_m': [24.900000371038914, 16.350000243633986]}"
+    },
+    {
+      "t": "2026-11-14T20:58:33.414681+11:00",
+      "msg": "lidar health st=ok age=0.15317201614379883 topics=['scan', 'scan_sync']"
+    },
+    {
+      "t": "2026-11-14T20:58:37.522035+11:00",
+      "msg": "frontier planner: {\"wall_t\": 1794650317.403121, \"state\": \"goal\", \"pose\": [18.323, 3.901, -0.079], \"pose_age\": 0.0, \"map_age\": 0.01, \"visited_m2\": 29.72, \"n_goals\": 1, \"blacklist\": [], \"plan_ms\": 473, \"n_frontier_cells\": 1025, \"n_clusters\": 31, \"goal\": [18.38, 2.79], \"path_m\": 6.01, \"candidates\": [[18.38, 2.79, 6.01], [14.68, 0.79, 7.83], [12.48, -0.26, 9.11], [15.28, -1.31, 9.54], [13.08, -1.71, 10.73], [14.93, -2.31, 11.49], [9.53, 2.29, 14.45], [9.43, 2.44, 14.87]], \"plan_age\": 0.6, \"bearing_deg\": 78.4, \"look_m\": 0.04}"
+    },
+    {
+      "t": "2026-11-14T20:58:37.522855+11:00",
+      "msg": "saving snapshot house_before"
+    },
+    {
+      "t": "2026-11-14T20:58:40.217191+11:00",
+      "msg": "publishing Go tap to start existing explore session"
+    },
+    {
+      "t": "2026-11-14T20:58:44.424345+11:00",
+      "msg": "session started go=True session=True why=explore: blocked 0.08 m, pivot left | BOXED: backing up (rear 1.50 m) v=-0.12 cmd={'v': -0.12, 'w': 0.0} odom={'x': 18.490712179321683, 'y': 10.131687291810591, 'z': 0.0}"
+    },
+    {
+      "t": "2026-11-14T20:58:44.424508+11:00",
+      "msg": "motion confirmed v=-0.12 w=0.0 cmd={'v': -0.12, 'w': 0.0} odom={'x': 18.490712179321683, 'y': 10.131687291810591, 'z': 0.0} pose={'x': 18.28268319933914, 'y': 3.900292260248663, 'yaw_deg': 4.163769714449074} why=explore: blocked 0.08 m, pivot left | BOXED: backing up (rear 1.50 m)"
+    },
+    {
+      "t": "2026-11-14T20:59:44.726990+11:00",
+      "msg": "saving snapshot house_t060s"
+    },
+    {
+      "t": "2026-11-14T21:01:13.741143+11:00",
+      "msg": "saving snapshot house_t149s"
+    },
+    {
+      "t": "2026-11-14T21:02:39.552598+11:00",
+      "msg": "saving snapshot house_t235s"
+    },
+    {
+      "t": "2026-11-14T21:03:39.835036+11:00",
+      "msg": "saving snapshot house_t295s"
+    },
+    {
+      "t": "2026-11-14T21:05:15.581573+11:00",
+      "msg": "saving snapshot house_t391s"
+    },
+    {
+      "t": "2026-11-14T21:06:13.475375+11:00",
+      "msg": "STOP requested: stop.flag"
+    },
+    {
+      "t": "2026-11-14T21:06:16.951044+11:00",
+      "msg": "stop confirm ok=True go=False session=False v=0.0"
+    },
+    {
+      "t": "2026-11-14T21:06:16.951704+11:00",
+      "msg": "saving snapshot house_final"
+    }
+  ],
+  "final_live": {
+    "wall_t": 1794650779.349809,
+    "allow": true,
+    "session": false,
+    "explore_active": true,
+    "state": "EXPLORE",
+    "go": false,
+    "why": "stopped \u2014 press Go",
+    "beh_v": 0.0,
+    "beh_w": 0.0,
+    "tof": {
+      "front": 0.806,
+      "fl": 0.77,
+      "fr": 0.856,
+      "left": NaN,
+      "right": NaN,
+      "l8_min": 0.77,
+      "l8": [
+        0.77,
+        0.799,
+        0.806,
+        0.82,
+        0.839,
+        0.856,
+        0.881,
+        0.857
+      ]
+    },
+    "lidar": [
+      1.0,
+      19968.0,
+      845060.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      20250.0,
+      256.0,
+      6805.0,
+      717.0
+    ],
+    "batt": 7.0901079177856445,
+    "scan": {
+      "n": 500,
+      "valid": 495,
+      "min": 0.797,
+      "max": 6.269
+    },
+    "cmd": {
+      "v": 0.0,
+      "w": 0.0
+    },
+    "map": {
+      "w": 540,
+      "h": 438,
+      "res": 0.05000000074505806,
+      "origin": [
+        -6.190225411770168,
+        -8.592427168984587
+      ],
+      "occ": 9243,
+      "free": 58672,
+      "unk": 168605,
+      "size_m": [
+        27.000000402331352,
+        21.90000032633543
+      ]
+    },
+    "pose": {
+      "x": 13.594478396654415,
+      "y": -2.2926533093931383,
+      "yaw_deg": 139.86688210533023
+    },
+    "odom": {
+      "x": 13.996079628574872,
+      "y": 6.766150435555911,
+      "z": 0.0
+    },
+    "bump": false,
+    "stall": false,
+    "ages": {
+      "status": 0.04855084419250488,
+      "allow": 0.3792843818664551,
+      "session": 0.048494577407836914,
+      "scan": 0.1438310146331787,
+      "front": 0.03534817695617676,
+      "cmd": 0.04841256141662598,
+      "map": 0.3385648727416992,
+      "batt": 15.062061786651611,
+      "hb": null,
+      "left": 0.057172298431396484
+    }
+  },
+  "final_frontier": {
+    "wall_t": 1794650779.4314618,
+    "state": "goal",
+    "pose": [
+      13.594,
+      -2.293,
+      2.441
+    ],
+    "pose_age": 0.0,
+    "map_age": 2.45,
+    "visited_m2": 46.81,
+    "n_goals": 24,
+    "blacklist": [
+      [
+        14.23,
+        -4.0
+      ]
+    ],
+    "plan_ms": 613,
+    "n_frontier_cells": 1412,
+    "n_clusters": 56,
+    "goal": [
+      12.98,
+      -4.27
+    ],
+    "path_m": 3.2,
+    "candidates": [
+      [
+        12.98,
+        -4.27,
+        3.27
+      ],
+      [
+        14.48,
+        -5.52,
+        3.63
+      ],
+      [
+        12.83,
+        -4.67,
+        3.87
+      ],
+      [
+        12.68,
+        -5.07,
+        4.67
+      ],
+      [
+        12.58,
+        -5.62,
+        4.83
+      ],
+      [
+        13.03,
+        -6.72,
+        6.08
+      ],
+      [
+        14.83,
+        -6.67,
+        6.75
+      ],
+      [
+        13.93,
+        -7.07,
+        6.98
+      ]
+    ],
+    "plan_age": 0.63,
+    "bearing_deg": 129.4,
+    "look_m": 0.77
+  },
+  "live_status": "ok"
+}
