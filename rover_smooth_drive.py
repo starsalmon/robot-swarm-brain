@@ -36,11 +36,15 @@ ACC = E("ACC", 0.12)                # m/s^2 ease-in
 DEC = E("DEC", 0.35)                # m/s^2 ease-out (safety stop is immediate)
 W_MAX = E("W_MAX", 0.06)            # firmware differential cap while rolling
 W_SLEW = E("W_SLEW", 0.12)          # per second
-SPIN_W = E("SPIN_W", 0.09)          # rare dead-end spin (v=0)
+SPIN_MIN = E("SPIN_MIN", 0.18)        # in-place spin floor (fraction of the usable band): both wheels must turn (firmware clamps to the same range)
+SPIN_W = E("SPIN_W", 0.20)          # in-place spin cruise power
+SPIN_EASE_DEG = E("SPIN_EASE_DEG", 45.0)   # goal turns taper from SPIN_W to SPIN_MIN over this many degrees before the turn ends
+HEAD_OK_DEG = E("HEAD_OK_DEG", 8.0)    # full cruise only below this heading error to the carrot; slower up to SLOW_TURN_DEG
+SPIN_V_OK = E("SPIN_V_OK", 0.03)    # a spin only starts once the roll has eased below this (the firmware mixes an arc, not a spin, while rolling)
 IMU_GAP_S = E("IMU_GAP_S", 0.5)         # no IMU sample this long => pause (imu_ok is only 1 Hz / 2 s)
 IMU_RESUME_S = E("IMU_RESUME_S", 1.0)   # resume this long after /rover/odom/imu_ok comes back
-SPIN_MAX_RATE = E("SPIN_MAX_RATE", 0.6)   # rad/s gyro; cut a spin burst above this so scan matching keeps up
-SPIN_W_MAX = E("SPIN_W_MAX", 0.18); SPIN_W_STEP = E("SPIN_W_STEP", 0.03)   # raise spin power per burst while the gyro sees no turn
+SPIN_MAX_RATE = E("SPIN_MAX_RATE", 1.0)   # rad/s gyro; above this the spin power eases back toward SPIN_MIN (never pauses)
+SPIN_W_MAX = E("SPIN_W_MAX", 0.30); SPIN_W_STEP = E("SPIN_W_STEP", 0.03)   # raise spin power per burst while the gyro sees no turn
 SPIN_MIN_RAD = E("SPIN_MIN_RAD", 0.05); SPIN_ESCAPE_S = E("SPIN_ESCAPE_S", 10.0)    # < this per burst = not turning; wedged this long => back out
 SPIN_POWER_S = E("SPIN_POWER_S", 1.0)   # spins are one continuous turn; each SPIN_POWER_S with < SPIN_MIN_RAD turned => more power
 COAST_S = E("COAST_S", 0.35); STALE_S = E("STALE_S", 1.0)
@@ -265,11 +269,16 @@ class Smooth(Node):
                 if getattr(s, "sp_id", None) != s.spin_t:   # new turn: reset gyro bookkeeping
                     s.sp_id = s.spin_t; s.sp_w = SPIN_W; s.sp_rot = 0.0; s.sp_win = 0.0; s.sp_wt = now; s.sp_near = near
                 rot = abs(s.gz) * dt; s.sp_rot += rot; s.sp_win += rot
+                if abs(s.v) > SPIN_V_OK: s.sp_wt = now; s.sp_win = 0.0   # still settling from a roll: not a stalled spin
                 if now - s.sp_wt >= SPIN_POWER_S:  # no rotation on the gyro => more power (carpet), never into a contact
                     if s.sp_win < SPIN_MIN_RAD and room: s.sp_w = min(SPIN_W_MAX, s.sp_w + SPIN_W_STEP)
                     s.sp_wt = now; s.sp_win = 0.0
-                tw = math.copysign(s.sp_w, s.spin); why = "spin"
-                if abs(s.gz) > SPIN_MAX_RATE: tw = 0.0; why = "spin pause"   # slippery floor (tiles): keep it slow for scan matching
+                if abs(s.gz) > SPIN_MAX_RATE: s.sp_w = max(SPIN_MIN, s.sp_w - SPIN_W_STEP * dt * 4)   # slippery floor: ease back, never pause
+                mag = s.sp_w
+                if getattr(s, "turn_id", None) == s.spin_t and want is not None:   # goal turn: ease out toward the target heading
+                    mag = SPIN_MIN + (s.sp_w - SPIN_MIN) * max(0.0, min(1.0, (abs(math.degrees(want)) - TURN_OFF_DEG) / SPIN_EASE_DEG))
+                tw = math.copysign(max(SPIN_MIN, mag), s.spin); why = "spin"
+                if abs(s.v) > SPIN_V_OK: tw = 0.0; why = "spin settle"   # roll eases to a stop first, then the spin starts as one motion
                 is_goal = getattr(s, "turn_id", None) == s.spin_t
                 if near >= SWEEP_R: s.sp_near = min(s.sp_near, near)
                 if swing_blocked(near, s.sp_near, SWEEP_R):                       # stop turning before a corner catches it (run c wedged on a door jamb)
@@ -307,6 +316,7 @@ class Smooth(Node):
                 tv = V_MIN + (cruise - V_MIN) * f
                 tv *= 1.0 - 0.3 * min(1.0, abs(d) / math.radians(60))
                 if want is not None and abs(want) > math.radians(SLOW_TURN_DEG): tv = V_MIN   # sharp corner: tightest arc at the slowest roll
+                if want is not None: tv = min(tv, V_MIN + (cruise - V_MIN) * max(0.0, min(1.0, (SLOW_TURN_DEG - abs(math.degrees(want))) / max(1.0, SLOW_TURN_DEG - HEAD_OK_DEG))))   # roll off a turn slowly until the heading error is small (door jambs)
                 tw = max(-W_MAX, min(W_MAX, W_MAX * d / math.radians(40)))
                 if mode == "raw": tw = float(s.goal.get("w", 0.0))   # calibration: fixed arc, obstacle checks still on
                 if age > COAST_S: tv = min(tv, V_MIN); why = "coast"
@@ -316,7 +326,7 @@ class Smooth(Node):
         elif why in ("backoff", "retreat", "escape roll"): s.v = tv
         elif tv > s.v: s.v = min(tv, s.v + ACC * dt)
         else: s.v = max(tv, s.v - DEC * dt)
-        if s.spin is not None and why in ("spin", "spin pause"): s.w = tw
+        if s.spin is not None and why in ("spin", "spin settle"): s.w = tw
         elif why in ("escape roll", "escape turn"): s.w = tw   # fixed slow command, no slew
         elif why == "backoff": s.w = 0.0   # back out straight
         else: s.w += max(-W_SLEW * dt, min(W_SLEW * dt, tw - s.w))
@@ -373,7 +383,7 @@ class Smooth(Node):
             if e["done"] >= p[2]: return end("turned")
             if el > 2.0 and e["done"] < 0.05: return end("not turning")              # never raise power into a contact
             if ESC.turn_clear(pts, p[1], 8.0, e["floor"]) < math.radians(6): return end("blocked")
-            return 0.0, math.copysign(SPIN_W, p[1]), "escape turn"
+            return 0.0, math.copysign(max(SPIN_MIN, SPIN_W), p[1]), "escape turn"
         _, sign, kap, length = p
         e["done"] += abs(s.v) * dt
         if e["done"] >= length: return end("rolled")
