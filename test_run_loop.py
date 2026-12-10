@@ -19,7 +19,7 @@ import steer
 FRONT = os.path.join(HERE, "tools", "rover_live_map", "frontier.py")
 RES = 0.05; W, H = 240, 180            # 12 m x 9 m
 ANG = np.radians(np.arange(-180, 180, 1.0)); D = np.arange(0.10, 8.0, 0.025)
-FPX, FPY = np.meshgrid(np.arange(-0.12, 0.1201, 0.02), np.arange(-0.17, 0.1701, 0.02)); FPX = FPX.ravel(); FPY = FPY.ravel()
+FPX, FPY = np.meshgrid(np.arange(-0.12, 0.1201, 0.02), np.arange(-0.13, 0.1301, 0.02)); FPX = FPX.ravel(); FPY = FPY.ravel()
 
 
 def house():
