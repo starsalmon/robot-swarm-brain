@@ -104,6 +104,8 @@ Obstacle path: compose documents forward gate on `/bot3/sonar/range` plus firmwa
 
 Do not add new publishers of `/fleet/allow_drive`; only `fleet-ha` bridges HA/MQTT.
 
+**Drive switch and Rover `/cmd_vel`:** `rover_behaviour.py` and `rover_smooth_drive.py` (the only Rover `/cmd_vel` publishers) both follow `/fleet/allow_drive`; with it off or silent for 3 s each sends one stop (zero `/cmd_vel`, `/rover/session` false) and then nothing. `fleet_ha_bridge.py` does not publish Rover `/cmd_vel`; it publishes `/rover/session` false once when the switch goes off.
+
 ## Detector (optional profile `detector`)
 
 HTTP **`127.0.0.1:8765`** (`DET_URL`). Pull cams: `DET_CAMS` in compose (Beeper stream by default). Rover AI cam can POST frames (`DET_PULL` / client behaviour in `det_client.py`).

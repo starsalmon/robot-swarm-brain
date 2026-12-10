@@ -249,6 +249,13 @@ class FailureHandling(unittest.TestCase):
         s.assertFalse(i.update((0.5, 0), 100, 8)); s.assertTrue(i.update((0.5, 0), 131, 8))
         i = Immobility(60, 0.25, 3); i.update((0, 0), 0, 0); s.assertFalse(i.update((0, 0), 30, 9))      # not still long enough
 
+    def test_drive_switch_off_time_does_not_count(s):
+        g = GoalProgress(); g.update((0, 0), 4.0, 0)
+        g.pause(100.0)                                                      # held stopped by the HA switch for 100 s
+        s.assertIsNone(g.stalled(100.0 + 30)); s.assertIsNotNone(g.stalled(100.0 + 46 + 1))   # the 45 s stall clock restarts from the pause, it is not skipped
+        i = Immobility(60, 0.25, 3); i.update((0, 0), 0, 0); i.pause(100.0)
+        s.assertFalse(i.update((0, 0), 120, 5)); s.assertTrue(i.update((0, 0), 161, 5))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

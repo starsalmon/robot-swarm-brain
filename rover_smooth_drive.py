@@ -5,7 +5,9 @@
 (map-frame waypoints or a heading) read from GOAL_FILE, so the assistant steers live while it keeps rolling.
 Speed eases up/down (accel/decel limits) and scales with clearance; arcs stay gentle (firmware mix caps the
 differential, and we slew angular.z). Obstacle checks never skip: corridor < STOP_M or L8 centre < L8_STOP_M or
-bump/stall => stop; a lidar gap > COAST_S coasts slowly, > STALE_S stops. Never touches /fleet/allow_drive.
+bump/stall => stop; a lidar gap > COAST_S coasts slowly, > STALE_S stops.
+Drive switch: follows /fleet/allow_drive (read only, never writes it). Off or no message for ALLOW_STALE_S => this node sends one
+stop (zero cmd_vel + session false) and then nothing, so the HA bridge is the only /cmd_vel source while the switch is off.
 
 GOAL_FILE JSON: {"mode":"wps","wps":[[x,y],...]} | {"mode":"heading","yaw":deg} | {"mode":"gap"} | {"mode":"stop"}
   optional "v" (cruise m/s). Status -> STATUS_FILE at 4 Hz.
@@ -51,6 +53,8 @@ SPIN_COAST_K = E("SPIN_COAST_K", 0.42)   # s: coast after the cut = K * gyro rat
 SPIN_COAST_A = E("SPIN_COAST_A", 0.065)  # s^2
 SPIN_STILL_GZ = E("SPIN_STILL_GZ", 0.15)  # rad/s: gyro must be below this before a goal spin starts
 SPIN_STILL_S = E("SPIN_STILL_S", 0.10)    # s: ... and stay there this long
+SPIN_HOLD_S = E("SPIN_HOLD_S", 1.2)     # s: after any spin ends, command nothing (v = w = 0) while the wheels coast to a stop
+ALLOW_STALE_S = E("ALLOW_STALE_S", 3.0)   # no /fleet/allow_drive message this long = switch off (same as rover_behaviour)
 SPIN_TOL_DEG = E("SPIN_TOL_DEG", 10.0)  # goal turn: stop when the predicted landing is within this of the target heading
 SPIN_POWER_S = E("SPIN_POWER_S", 1.0)   # spins are one continuous turn; each SPIN_POWER_S with < SPIN_MIN_RAD turned => more power
 COAST_S = E("COAST_S", 0.35); STALE_S = E("STALE_S", 1.0)
@@ -106,6 +110,8 @@ class Smooth(Node):
         s.wheel_v = None; s.t_wheel = -1e9
         s.create_subscription(Odometry, "/rover/odom/wheel", s.on_wheel, qos_profile_sensor_data)
         s.still_since = time.monotonic() - 10.0   # assume stopped at startup; cleared as soon as gyro or wheels move
+        s.allow = False; s.t_allow = -1e9; s.was_allowed = False; s.turn_hold_until = -1e9
+        s.create_subscription(Bool, "/fleet/allow_drive", s.on_allow, 10)
         s.pcmd = s.create_publisher(Twist, "/cmd_vel", 10)
         s.pses = s.create_publisher(Bool, "/rover/session", 10)
         s.tfb = Buffer(); TransformListener(s.tfb, s)
@@ -131,6 +137,8 @@ class Smooth(Node):
         if m.data and not s.imu_ok: s.imu_ok_t = time.monotonic()
         if not m.data and s.imu_ok: s.ev("imu lost")
         s.imu_ok = m.data
+    def on_allow(s, m):
+        s.allow = bool(m.data); s.t_allow = time.monotonic()
     def on_wheel(s, m):
         s.wheel_v = m.twist.twist.linear.x; s.t_wheel = time.monotonic()
     def on_scan(s, m): s.scan = m; s.t_scan = time.monotonic()
@@ -221,6 +229,14 @@ class Smooth(Node):
 
     def step(s):
         now = time.monotonic(); dt = 0.05; s.read_goal(); p = s.pose()
+        if not (s.allow and now - s.t_allow <= ALLOW_STALE_S):   # HA drive switch off (or its bridge gone): stopped, nothing sent but one stop
+            if s.was_allowed:
+                s.was_allowed = False; s.note("drive switch off: stopped")
+                s.pcmd.publish(Twist()); b = Bool(); b.data = False; s.pses.publish(b)
+            s.v = 0.0; s.w = 0.0; s.spin = None; s.esc = None; s.turn_id = None; s.blocked_since = None; s.gate.cancel(now)
+            s.why = "stop: drive switch off"; s.pose_last = p
+            return
+        s.was_allowed = True; spin0 = s.spin
         wheel_fresh = s.wheel_v is not None and now - s.t_wheel < 0.5
         speed = abs(s.wheel_v) if wheel_fresh else abs(s.v)   # measured wheel speed when fresh, else the commanded roll
         if abs(s.gz) < SPIN_STILL_GZ and speed <= SPIN_V_OK:
@@ -241,6 +257,7 @@ class Smooth(Node):
         mode = s.goal.get("mode", "stop"); cruise = float(s.goal.get("v", CRUISE))
         age = now - s.t_scan; tv = 0.0; tw = 0.0; why = ""
         if mode == "stop": why = "goal stop"
+        elif now < s.turn_hold_until: why = "spin hold"   # a spin just ended: command nothing while the wheels coast to a stop
         elif s.stall_budget(now): why = s.fail_goal("stalled repeatedly")
         elif s.cols is None or time.monotonic() - s.t_cols > L8_STALE_S:
             why = "stop: l8 stale"
@@ -330,15 +347,17 @@ class Smooth(Node):
                 elif is_goal and s.sp_target is not None and s.imu_yaw is not None and why == "spin":
                     # Predicted landing = turned so far + coast (momentum + latency) at the current gyro rate.
                     rate = max(0.0, s.gz * (1.0 if s.spin > 0 else -1.0))
-                    acc = getattr(s, "gz_acc", 0.0) * (1.0 if s.spin > 0 else -1.0)
-                    landing = s.sp_turned + SPIN_COAST_K * rate + SPIN_COAST_A * max(0.0, acc)
+                    acc = getattr(s, "gz_acc", 0.0) * (1.0 if s.spin > 0 else -1.0) if now - getattr(s, "gz_t", -1e9) < 0.1 else 0.0   # no accel from a stale IMU
+                    landing = s.sp_turned + rate * min(now - s.t_imu, IMU_GAP_S) + SPIN_COAST_K * rate + SPIN_COAST_A * max(0.0, acc)   # + the turn since the last IMU sample
                     if landing >= s.sp_target - math.radians(SPIN_TOL_DEG) or s.sp_turned >= s.sp_target:
-                        s.spin = None; s.gate.cancel(now); s.w = 0.0; tw = 0.0; s.turn_hold_until = now + 1.2   # cut now; hold still while the wheels coast to a stop
+                        s.spin = None; s.gate.cancel(now)   # cut now; the spin-exit hold below keeps the wheels quiet while they coast to a stop
                         s.note("turn cut: turned %.0f predicted %.0f target %.0f deg" % (math.degrees(s.sp_turned), math.degrees(landing), math.degrees(s.sp_target)))
                 elif is_goal:
                     if not s.gate.turning(): s.spin = None
                     elif now - s.spin_t > 15: s.spin = None; s.gate.cancel(now)
-                elif ahead > 0.6 or (now - s.spin_t) > 15: s.spin = None
+                else:   # blocked / no-gap / bump-recovery spin: ends when the heading it will coast to is open (not the heading it has now)
+                    sg = 1.0 if s.spin > 0 else -1.0; rate = max(0.0, s.gz * sg)
+                    if ray(wrap(sg * min(math.pi, SPIN_COAST_K * rate))) > 0.6 or (now - s.spin_t) > 15: s.spin = None
                 if s.spin is not None and now - s.spin_t > SPIN_ESCAPE_S and s.sp_rot < 0.35:   # wedged even at full power: back out
                     s.spin = None; s.gate.cancel(now); s.escapes = [e for e in getattr(s, "escapes", []) if now - e < 120] + [now]
                     if len(s.escapes) > 2: why = s.fail_goal("spin stuck repeatedly")
@@ -372,7 +391,7 @@ class Smooth(Node):
                 if age > COAST_S: tv = min(tv, V_MIN); why = "coast"
                 s.d_prev = d
         # ease
-        if why.startswith("stop") or why in ("bump/stall",) or why.startswith("lidar stale"): s.v = 0.0
+        if why.startswith("stop") or why in ("bump/stall", "spin hold") or why.startswith("lidar stale"): s.v = 0.0
         elif why in ("backoff", "retreat", "escape roll"): s.v = tv
         elif tv > s.v: s.v = min(tv, s.v + ACC * dt)
         else: s.v = max(tv, s.v - DEC * dt)
@@ -381,8 +400,8 @@ class Smooth(Node):
         elif why == "backoff": s.w = 0.0   # back out straight
         else: s.w += max(-W_SLEW * dt, min(W_SLEW * dt, tw - s.w))
         if why == "spin settle": s.v = 0.0   # waiting for Rover to stop before the spin: command no forward motion
-        if now < getattr(s, "turn_hold_until", -1e9):   # just cut a goal turn: stay stopped until the coast is over (no forward roll, no new spin)
-            s.v = 0.0; s.w = 0.0; s.spin = None
+        if spin0 is not None and s.spin is None and why != "backoff":   # a spin ended, however: no leftover angular command, no roll until the coast is over
+            s.turn_hold_until = now + SPIN_HOLD_S; s.v = 0.0; s.w = 0.0
         active = mode != "stop" and (abs(s.v) > 0.005 or abs(s.w) > 0.005)
         m = Twist(); m.linear.x = s.v if active else 0.0; m.angular.z = s.w if active else 0.0
         if not active: s.w = 0.0

@@ -13,6 +13,8 @@ os.environ.update(GOAL_FILE=TMP + "/goal.json", STATUS_FILE=TMP + "/status.json"
 import rclpy
 from sensor_msgs.msg import LaserScan
 import rover_smooth_drive as R
+import rover_model
+from sensor_msgs.msg import Imu
 import steer
 FRONT = os.path.join(HERE, "tools", "rover_live_map", "frontier.py")
 RES = 0.05; W, H = 240, 180            # 12 m x 9 m
@@ -50,9 +52,9 @@ class Sim:
     def __init__(s, occ, start, hooks=()):
         s.occ = occ; s.x, s.y, s.th = start; s.start = start; s.t = 1000.0; s.known = np.full((H, W), -1, np.int8)
         s.hooks = list(hooks); s.tickn = 0; s.dist = 0.0; s.rej = 0.0; s.col = 0; s.last = (0.0, 0.0); s.seen = []; s.t0 = s.t
-        s.out = []; s.trace = []
+        s.out = []; s.trace = []; s.board = rover_model.Board()   # drive-board model: spin/arc mix, wheel ramps, command latency; yaw rate and yaw reach the controller as IMU
         s.n = n = R.Smooth(); n.pcmd = type("P", (), {"publish": lambda self, m: s.out.append((m.linear.x, m.angular.z))})()
-        n.pses = type("P", (), {"publish": lambda self, m: None})(); n.imu_ok = True; n.imu_ok_t = -1e9; n.goal = {"mode": "stop"}
+        n.pses = type("P", (), {"publish": lambda self, m: None})(); n.allow = True; n.t_allow = 1e18; n.imu_ok = True; n.imu_ok_t = -1e9; n.goal = {"mode": "stop"}
         n.goal_mt = 0; n.pose_age = 0.0; n.pose = lambda: (s.x, s.y, s.th)
         clk = Clk(s); R.time = clk; steer.time = clk; steer.sh = s.sh; steer.mp = s.mp
         for f in (os.environ["GOAL_FILE"], os.environ["STOP_FILE"], os.environ["FRONTIER_BL"], os.environ["STATUS_FILE"]):
@@ -86,10 +88,13 @@ class Sim:
                 last = min(last, int(6.0 / 0.025))
                 s.known[iy[k, :last][(ix[k, :last] >= 0) & (ix[k, :last] < W) & (iy[k, :last] >= 0) & (iy[k, :last] < H)], ix[k, :last][(ix[k, :last] >= 0) & (ix[k, :last] < W) & (iy[k, :last] >= 0) & (iy[k, :last] < H)]] = 0
                 if any_[k] and last == int(idx[k]) and 0 <= ix[k, last] < W and 0 <= iy[k, last] < H: s.known[iy[k, last], ix[k, last]] = 100
-        s.out.clear(); n.gz = s.last[1]; n.step(); v, w = s.out[-1] if s.out else (0.0, 0.0); s.last = (v, w)
-        if abs(v) > 1e-6 or abs(w) > 1e-6:
-            nx = s.x + v * math.cos(s.th) * 0.05; ny = s.y + v * math.sin(s.th) * 0.05; nt = s.th + w * 0.05
-            if s.collides(nx, ny, nt): s.rej += 0.05; s.col += 1
+        im = Imu(); im.angular_velocity.z = s.board.rate; im.orientation.w = math.cos(s.th / 2); im.orientation.z = math.sin(s.th / 2); n.on_imu(im)
+        s.out.clear(); n.step(); v, w = s.out[-1] if s.out else (0.0, 0.0); s.last = (v, w)
+        v, rate = s.board.step(s.t, (v, w), 0.05)
+        if abs(v) >= 0.04: rate = s.board.rate = w   # rolling: kinematic stand-in (yaw rate = w, as in the earlier sim; the board's arc gain is not modelled); in-place spins use the board model
+        if abs(v) > 1e-6 or abs(rate) > 1e-6:
+            nx = s.x + v * math.cos(s.th) * 0.05; ny = s.y + v * math.sin(s.th) * 0.05; nt = s.th + rate * 0.05
+            if s.collides(nx, ny, nt): s.rej += 0.05; s.col += 1; s.board.stop()
             else: s.dist += math.hypot(nx - s.x, ny - s.y); s.x, s.y, s.th = nx, ny, nt; s.rej = 0.0
             if s.rej >= 1.0: n.ev("stall"); s.rej = 0.0
         else: s.rej = 0.0
@@ -162,7 +167,27 @@ def sc_entombed():
     return sim
 
 
-SC = {"house": sc_house, "inject": sc_inject, "entombed": sc_entombed}
+def sc_switch():
+    """The HA drive switch goes off for 120 s mid-run (longer than the 45 s stall and 60 s immobility clocks): Rover sits still, sends nothing but
+    one stop, steer blacklists nothing and does not end the run, and the run goes on when the switch is back."""
+    win = (100.0, 220.0); sent = []
+    def hook(s):
+        t = s.t - s.t0; s.n.allow = not (win[0] <= t < win[1]); s.n.t_allow = 1e18
+    sim = Sim(house(), (1.2, 4.35, 0.0), [hook])
+    orig = sim.n.pcmd.publish; sim.n.pcmd = type("P", (), {"publish": lambda self, m: (sent.append((sim.t - sim.t0, m.linear.x, m.angular.z)), orig(m))})()
+    sim.run(8); st = sim.stats(); st["known"] = round(sim.known_frac(), 2)
+    off = [q for q in sent if win[0] <= q[0] < win[1]]; moved = [q for q in sim.trace if win[0] + 5 <= q[0] < win[1]]
+    print("switch:", st, "| cmd_vel while off:", off, "| no progress lines:", len(lines(sim, "no progress")))
+    assert sim.err is None, sim.err
+    assert len(off) == 1 and off[0][1] == 0.0 and off[0][2] == 0.0, off
+    assert max(math.hypot(q[1] - moved[0][1], q[2] - moved[0][2]) for q in moved) < 0.01, "Rover moved with the switch off"
+    assert not lines(sim, "unable to move") and not os.path.exists(os.environ["STOP_FILE"]) and sim.t - sim.t0 >= 475
+    assert not [l for l in lines(sim, "no progress") if "drive switch off" in l], lines(sim, "no progress")
+    assert st["dist"] > 8, st
+    return sim
+
+
+SC = {"house": sc_house, "inject": sc_inject, "entombed": sc_entombed, "switch": sc_switch}
 if __name__ == "__main__":
     rclpy.init(); names = sys.argv[1:] or list(SC)
     for k in names: SC[k]()

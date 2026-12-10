@@ -141,7 +141,10 @@ class FleetHaBridge(Node):
         self._session_pub = self.create_publisher(Bool, '/rover/session', 10)
         # Halt / zero-cmd stays limited to the robots this bridge already stopped.
         # Beeper is stats-only so this task never starts commanding it.
-        self._halt_slugs = {'rover', 'roby', 'tracked'}
+        # Rover is not here: its /cmd_vel publishers (rover_smooth_drive, rover_behaviour) follow /fleet/allow_drive
+        # themselves, so while the switch is off nothing else publishes Rover's /cmd_vel. Rover's /rover/session still
+        # gets the one session-false below.
+        self._halt_slugs = {'roby', 'tracked'}
         self._cmd_pubs = {
             slug: self.create_publisher(Twist, bot.cmd_vel, CMD_VEL_QOS)
             for slug, bot in self._robots.items()

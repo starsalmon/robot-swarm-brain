@@ -78,7 +78,7 @@ def region_plan(p, now):
 def main(minutes=None):
     global end
     end = time.time() + 60 * (float(sys.argv[1]) if minutes is None and len(sys.argv) > 1 else float(minutes if minutes is not None else 45))
-    prog = GoalProgress(); goal = None; t_plan = 0; t_gap = 0; n_done = 0; fails_seen = 0; imm = Immobility(); n_fail = 0
+    prog = GoalProgress(); goal = None; t_plan = 0; t_gap = 0; n_done = 0; fails_seen = 0; imm = Immobility(); n_fail = 0; t_last = time.time()
     try:
         if GOTO:
             ok = goto(*map(float, GOTO.split(",")))
@@ -87,7 +87,9 @@ def main(minutes=None):
             time.sleep(1.0)
             try: p = mp()
             except Exception as e: log("no pose", e); continue
-            st = status(); now = time.time()
+            st = status(); now = time.time(); dt_loop = now - t_last; t_last = now
+            if str(st.get("why", "")).startswith("stop: drive switch off"):   # HA drive switch off: Rover is held stopped, so nothing stalls or fails; the timers wait
+                prog.pause(dt_loop); imm.pause(dt_loop); t_plan += dt_loop; t_gap += dt_loop if t_gap else 0; continue
             nf = int(st.get("fails", 0))
             if nf > fails_seen:   # rover_smooth_drive failed the goal (turn blocked / pinned repeatedly): blacklist it and the area, take another
                 n_fail += nf - fails_seen; fails_seen = nf
