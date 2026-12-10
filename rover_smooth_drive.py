@@ -26,7 +26,7 @@ import escape as ESC
 E = lambda k, d: type(d)(os.environ.get(k, d))
 GOAL_FILE = E("GOAL_FILE", "/logs/smooth/goal.json")
 STATUS_FILE = E("STATUS_FILE", "/logs/smooth/status.json")
-CRUISE = E("CRUISE", 0.13)          # m/s
+CRUISE = E("CRUISE", 0.25)          # cruise command (0..1 of the usable band; 0.25 ≈ 66% actual PWM)
 V_MIN = E("V_MIN", 0.06)            # slowest rolling speed near obstacles
 STOP_M = E("STOP_M", 0.20)          # corridor clearance from the nose => stop
 SLOW_M = E("SLOW_M", 0.80)          # start slowing below this clearance

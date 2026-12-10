@@ -20,7 +20,7 @@ import json, math, os, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from progress import GoalProgress, Immobility
 G = os.environ.get("GOAL_FILE", "/data/swarm/logs/smooth/goal.json"); S = os.environ.get("STATUS_FILE", "/data/swarm/logs/smooth/status.json"); STOPF = os.environ.get("STOP_FILE", "/data/swarm/logs/smooth/STOP")
-CRUISE = float(os.environ.get("CRUISE", "0.13"))
+CRUISE = float(os.environ.get("CRUISE", "0.25"))
 REPLAN_S = float(os.environ.get("REPLAN_S", "10"))
 FAIL_BAN_M = float(os.environ.get("FAIL_BAN_M", "1.5")); FAIL_BAN_S = float(os.environ.get("FAIL_BAN_S", "300"))
 REGION_MIN_M2 = float(os.environ.get("REGION_MIN_M2", "2.0")); REGION_MAX_S = float(os.environ.get("REGION_MAX_S", "420"))
