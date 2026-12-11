@@ -14,6 +14,8 @@
 #  - Fresh map with REF_POSE="X Y YAW_DEG" (Rover's pose on a reference map, e.g. from scanmatch.py) and REF_KEEPOUT="a.json b.json"
 #    (zones in that map's frame): the zones are moved into the fresh SLAM frame (keepout_xform.py) and used as KEEPOUT,
 #    e.g. to fence a local remap and keep the glass door out.
+#  - STREAM_OFF=1: stop the rover-camera container (the only NUC consumer of the camera MJPEG stream :81) for the run;
+#    smooth_end.sh starts it again. The camera /status is still polled (linklog) so stream_clients shows any other viewer.
 #  - rover_smooth_drive + steer.py for MINUTES. End early: touch /data/swarm/logs/smooth/STOP. Clean up: smooth_end.sh
 set -u
 NAME=${1:?name}; MIN=${2:-40}
@@ -54,6 +56,7 @@ PY
   KEEPOUT=maps/lidar/keepout/_active.json
 fi
 KEEPOUT_FILE=${KEEPOUT:+/opt/fleet/$KEEPOUT} $R/smooth_start.sh
+[ "${STREAM_OFF:-0}" = 1 ] && { docker stop rover-camera >/dev/null 2>&1 && echo "STREAM_OFF: rover-camera stopped"; }
 # SLAM_RES=0.025 (optional): finer slam_toolbox map grid for this run. maps/lidar/start_lidar_slam.sh reads
 # maps/lidar/slam_resolution.txt at container start. Unset = 0.05 m (0.05 is written to the file).
 if [ -n "${SLAM_RES:-}" ] && [ "$SLAM_RES" != 0.05 ]; then echo "$SLAM_RES" > $L/slam_resolution.txt; echo "slam grid: $SLAM_RES m"
