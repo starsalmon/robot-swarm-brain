@@ -38,7 +38,7 @@ From `explore_then_chase.py` (`fleet_ids`) and `docker-compose.yml` (`FLEET_IR_I
 |-------|------|-----------------------------|
 | LilyGO T-Display S3 | Drive: motors, IMU, wheel ticks, display, speaker, Go button | `rover-esp` / `rover-esp.local`; bench ping target **`192.168.3.71`** (`tools/rover-powercycle/verify_up.py`) |
 | Unexpected Maker Pro S3 | ToF (VL53L8 + side VL53L0X), IR RX/TX, optional sensors | `rover-tof` (name in `README.md`; no fixed IP in this repo) |
-| DFRobot ESP32-S3 AI Camera | MJPEG stream, whistle/speech, light sensor | `rover-cam.local` (`rover_camera_bridge.py` default); **`192.168.3.130`** (`ROVER_CAM_IP` in `docker-compose.yml`) |
+| DFRobot ESP32-S3 AI Camera | JPEG snapshots (`/capture`, polled at 4 fps by `rover_camera_bridge.py`; `CAMERA_FPS`), whistle/speech, light sensor | `rover-cam.local` (`rover_camera_bridge.py` default); **`192.168.3.130`** (`ROVER_CAM_IP` in `docker-compose.yml`) |
 
 ### ROS topics the brain uses
 
