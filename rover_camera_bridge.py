@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-"""Rover camera bridge: pull MJPEG from the AI Cam (rover-cam) and publish to ROS 2.
+"""Rover camera bridge: poll single JPEGs from the AI Cam (rover-cam) /capture at CAMERA_FPS and publish to ROS 2.
+
+One short GET per frame (keep-alive), so the camera sends only CAMERA_FPS frames a second over Wi-Fi and no MJPEG
+stream is held open (the :81 stream sends 10 fps to every client).
 
 Publishes
-  /rover/camera/image_raw/compressed  sensor_msgs/CompressedImage (JPEG, as sent by the camera)
+  /rover/camera/image_raw/compressed  sensor_msgs/CompressedImage (JPEG, as sent by the camera, CAMERA_FPS a second)
   /rover/camera/camera_info           sensor_msgs/CameraInfo (from CAMERA_INFO_YAML; placeholder until calibrated)
   /rover/camera/image_raw             sensor_msgs/Image (bgr8) only if CAMERA_PUBLISH_RAW=1 and OpenCV is installed
 
 Env
-  CAMERA_URL          default http://rover-cam.local:81/stream
+  CAMERA_URL          default http://rover-cam.local/capture
+  CAMERA_FPS          default 4 (frames polled per second; Rover's CamGate needs >= 3 for person / fruit follow)
   CAMERA_FRAME_ID     default camera_link
   CAMERA_INFO_YAML    default /opt/fleet/config/rover_cam_info.yaml
   CAMERA_PUBLISH_RAW  default 0
@@ -16,9 +20,10 @@ Reconnects forever with backoff, so the container can run before the camera exis
 Compressed is the transport of choice; RTAB-Map / image_proc can consume it via
 image_transport ("compressed") or a republish node.
 """
+import http.client
 import os
 import time
-import urllib.request
+import urllib.parse
 
 import rclpy
 from rclpy.node import Node
@@ -30,7 +35,8 @@ try:
 except ImportError:  # ros-base ships python3-yaml, but stay safe
     yaml = None
 
-URL = os.environ.get("CAMERA_URL", "http://rover-cam.local:81/stream")
+URL = os.environ.get("CAMERA_URL", "http://rover-cam.local/capture")
+FPS = float(os.environ.get("CAMERA_FPS", "4"))
 FRAME_ID = os.environ.get("CAMERA_FRAME_ID", "camera_link")
 INFO_YAML = os.environ.get("CAMERA_INFO_YAML", "/opt/fleet/config/rover_cam_info.yaml")
 PUBLISH_RAW = os.environ.get("CAMERA_PUBLISH_RAW", "0") == "1"
@@ -105,36 +111,38 @@ class CameraBridge(Node):
             self.frames, self.t0 = 0, now
 
     def run(self):
+        u = urllib.parse.urlsplit(URL)
+        path = u.path + ("?" + u.query if u.query else "")
+        period = 1.0 / FPS
         backoff = 0.5
+        conn = None
+        nxt = time.monotonic()
         while rclpy.ok():
             try:
-                self.get_logger().info(f"connecting {URL}")
-                with urllib.request.urlopen(URL, timeout=1.5) as resp:   # 1.5 s stall detect (was 5)
-                    backoff = 0.5
-                    buf = b""
-                    while rclpy.ok():
-                        chunk = resp.read(8192)
-                        if not chunk:
-                            raise ConnectionError("stream closed")
-                        buf += chunk
-                        # Split on JPEG markers (robust to boundary/header formatting).
-                        while True:
-                            a = buf.find(b"\xff\xd8")
-                            if a < 0:
-                                buf = buf[-1:]
-                                break
-                            b = buf.find(b"\xff\xd9", a + 2)
-                            if b < 0:
-                                buf = buf[a:]
-                                break
-                            self.publish_jpeg(bytes(buf[a:b + 2]))
-                            buf = buf[b + 2:]
-                        if len(buf) > 2_000_000:
-                            buf = b""
+                if conn is None:
+                    self.get_logger().info(f"polling {URL} at {FPS:g} fps")
+                    conn = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=1.5)
+                conn.request("GET", path)
+                resp = conn.getresponse()
+                jpg = resp.read()
+                if resp.status != 200 or not jpg.startswith(b"\xff\xd8"):
+                    raise ConnectionError(f"HTTP {resp.status}, {len(jpg)} B")
+                backoff = 0.5
+                self.publish_jpeg(jpg)
+                nxt += period
+                now = time.monotonic()
+                if nxt < now:
+                    nxt = now                      # never burst to catch up
+                else:
+                    time.sleep(nxt - now)
             except Exception as e:  # noqa: BLE001 - keep retrying until the camera exists
-                self.get_logger().warn(f"camera stream: {e}; retry in {backoff:.1f}s")
+                if conn is not None:
+                    conn.close()
+                    conn = None
+                self.get_logger().warn(f"camera capture: {e}; retry in {backoff:.1f}s")
                 time.sleep(backoff)
-                backoff = min(backoff * 2.0, 3.0)   # cam reboots in ~3 s; was 30 s cap
+                backoff = min(backoff * 2.0, 3.0)   # cam reboots in ~3 s
+                nxt = time.monotonic()
 
 
 def main():

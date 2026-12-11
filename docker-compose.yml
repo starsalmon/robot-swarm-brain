@@ -306,7 +306,8 @@ services:
     environment:
       - ROS_DOMAIN_ID=0
       - FASTRTPS_DEFAULT_PROFILES_FILE=/opt/fleet/fastdds_udp.xml
-      - CAMERA_URL=${ROVER_CAMERA_URL:-http://${ROVER_CAM_IP:-192.168.3.130}:81/stream}
+      - CAMERA_URL=${ROVER_CAMERA_URL:-http://${ROVER_CAM_IP:-192.168.3.130}/capture}
+      - CAMERA_FPS=${ROVER_CAMERA_FPS:-4}
       - CAMERA_FRAME_ID=camera_link
       - CAMERA_INFO_YAML=/opt/fleet/config/rover_cam_info_xga.yaml
       - CAMERA_PUBLISH_RAW=0
