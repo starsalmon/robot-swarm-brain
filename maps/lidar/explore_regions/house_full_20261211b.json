@@ -1,0 +1,91 @@
+{
+ "frame": "map",
+ "base_map": "house_full_20261211b",
+ "note": "Rooms explore finishes first in a full-house run (steer.py REGIONS, nearest unfinished region first), in the frame of house_full_20261211b: far_west and nw_rooms (west), ne_room (seen only as a fan through the door at about -13.6,-8.5), far_north (corridor beyond the top edge at x about -19.9).",
+ "regions": [
+  {
+   "name": "far_west",
+   "poly": [
+    [
+     -24.56,
+     -6.8
+    ],
+    [
+     -21.19,
+     -8.04
+    ],
+    [
+     -19.04,
+     -2.23
+    ],
+    [
+     -22.42,
+     -0.98
+    ]
+   ]
+  },
+  {
+   "name": "nw_rooms",
+   "poly": [
+    [
+     -20.33,
+     -6.01
+    ],
+    [
+     -15.92,
+     -7.64
+    ],
+    [
+     -14.54,
+     -3.88
+    ],
+    [
+     -18.95,
+     -2.26
+    ]
+   ]
+  },
+  {
+   "name": "ne_room",
+   "poly": [
+    [
+     -13.2,
+     -9.3
+    ],
+    [
+     -7.5,
+     -9.3
+    ],
+    [
+     -7.5,
+     -1.5
+    ],
+    [
+     -13.2,
+     -1.5
+    ]
+   ]
+  },
+  {
+   "name": "far_north",
+   "poly": [
+    [
+     -21.3,
+     -2.2
+    ],
+    [
+     -18.3,
+     -2.2
+    ],
+    [
+     -18.3,
+     3.0
+    ],
+    [
+     -21.3,
+     3.0
+    ]
+   ]
+  }
+ ]
+}
